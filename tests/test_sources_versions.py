@@ -573,3 +573,14 @@ def test_placeholder_followed_by_won_is_not_doubled():
     assert payout.fill("{C1.지급액}원입니다", c)[0] == "70,000원입니다"
     text, _, restore = payout.protect("{C1.지급액} 원입니다", c)
     assert payout.restore_values(text, restore) == "70,000원입니다"
+
+
+def test_each_sub_query_keeps_its_top_hits(monkeypatch):
+    # 실측: 여러 검색어에 겹친 제2조·제4조가 위를 채워 '자기부담금' 검색의 1등(제6조)이 잘렸다
+    common = [make_hit(i, f"공통 {i}") for i in range(1, 9)]
+    art6 = dataclasses.replace(make_hit(60, "제6조 자기부담금 30%"), id="c60")
+    by_q = {"q": common, "한도": common, "자기부담금": [art6, *common]}
+    monkeypatch.setattr(rag, "search", lambda client, q, **k: by_q[q])
+    merged = rag.multi_search(None, ["q", "한도", "자기부담금"])
+    assert art6 in merged[: rag._source_cap(["q", "한도", "자기부담금"])]
+    assert merged.index(art6) < 6
