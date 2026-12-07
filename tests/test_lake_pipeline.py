@@ -2,7 +2,7 @@
 
 1) 중복: 내용이 같은 파일은 한 번만, 판만 다른 같은 조항 글은 같은 해시(=벡터 하나)
 2) 재개: 다시 실행하면 이미 처리한 파일은 건너뛴다
-3) 비용 상한: 장부 합계가 상한에 닿으면 API를 더 부르지 않는다
+3) 무료 한도: 결제 미연결 확인 없이는 실행 거부, 하루 몫(데모용 30% 남김)·429·청구액 $0 상한에서 멈춤
 
 2)·3)은 로컬 Postgres(+pgvector)가 있어야 돌아서, 연결이 안 되면 건너뛴다.
 테스트는 운영 DB(lake)가 아니라 별도 DB(lake_test)를 쓴다.
@@ -18,6 +18,8 @@ from types import SimpleNamespace
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+
+from datetime import UTC
 
 import lake_batch  # noqa: E402
 import lake_survey  # noqa: E402
@@ -176,32 +178,105 @@ def _seed_chunks(con, n: int):
         )
 
 
-def test_cost_cap_already_reached_makes_no_api_call(lake_db, monkeypatch):
-    """장부 합계가 이미 상한 이상이면 임베딩 API를 한 번도 부르지 않는다."""
+def _embed_args(**kw):
+    """무료 한도 운영 인자 기본값 (테스트는 시간대 제한을 끈다)."""
+    base = dict(
+        pilot=False,
+        max_usd=0.0,
+        free_tier_confirmed="2026-12-08",
+        rpd=1000,
+        rpm=6000,
+        tpm=10_000_000,
+        window="01-07",
+        any_time=True,
+    )
+    base.update(kw)
+    return SimpleNamespace(**base)
+
+
+def _fake_ok(calls):
+    def fake(texts):
+        calls.append(len(texts))
+        return [[0.0] * 768 for _ in texts], 10
+
+    return fake
+
+
+def test_refuses_to_run_without_free_tier_confirmation(lake_db, monkeypatch):
+    """결제 계정 미연결을 확인한 날짜가 없으면 API를 한 번도 부르지 않는다."""
     with lake_db() as con:
         _seed_chunks(con, 5)
-        con.execute("insert into lake.embed_log (n_texts, tokens, usd) values (1, 1, 1.0)")
-
-    def boom(texts):
-        raise AssertionError("상한을 넘었는데 API를 불렀다")
-
-    monkeypatch.setattr(lake_batch, "_embed_batch", boom)
-    assert lake_batch.cmd_embed(SimpleNamespace(pilot=False, max_usd=0.5)) == 0
+    calls: list[int] = []
+    monkeypatch.setattr(lake_batch, "_embed_once", _fake_ok(calls))
+    assert lake_batch.cmd_embed(_embed_args(free_tier_confirmed="")) == 0
+    assert lake_batch.cmd_embed(_embed_args(rpd=0)) == 0
+    assert calls == []
 
 
-def test_cost_cap_stops_between_batches(lake_db, monkeypatch):
-    """호출마다 비용을 장부에 적고, 합계가 상한에 닿으면 다음 호출 전에 멈춘다."""
+def test_billed_cost_above_zero_stops_immediately(lake_db, monkeypatch):
+    """장부에 실제 청구액이 한 건이라도 있으면(상한 $0) API를 부르지 않는다."""
     with lake_db() as con:
-        _seed_chunks(con, 350)  # 100개씩 4번 호출할 분량
+        _seed_chunks(con, 5)
+        con.execute("insert into lake.embed_log (n_texts, tokens, usd) values (1, 1, 0.01)")
+    calls: list[int] = []
+    monkeypatch.setattr(lake_batch, "_embed_once", _fake_ok(calls))
+    assert lake_batch.cmd_embed(_embed_args()) == 0
+    assert calls == []
 
+
+def test_daily_budget_leaves_demo_share(lake_db, monkeypatch):
+    """하루 한도 1,000회면 배치는 700회까지만 쓰고(30% 데모용), 그 몫에 닿으면 멈춘다."""
+    assert lake_batch.batch_budget(1000) == 700
+    assert lake_batch.batch_budget(500) == 300  # 30%=150 < 최소 200 → 200을 남김
+    assert lake_batch.batch_budget(150) == 0
+    with lake_db() as con:
+        _seed_chunks(con, 30)
+    calls: list[int] = []
+    monkeypatch.setattr(lake_batch, "_embed_once", _fake_ok(calls))
+    monkeypatch.setattr(lake_batch, "batch_size_for", lambda tpm, avg, cap=100: 5)
+    lake_batch.cmd_embed(_embed_args(rpd=203))  # 배치 몫 = 203 - 200 = 3회
+    assert calls == [5, 5, 5]
+
+
+def test_429_stops_for_the_day_without_retry(lake_db, monkeypatch):
+    """429가 나면 재시도하지 않고 멈추며, 같은 날 다시 실행해도 API를 부르지 않는다."""
+    with lake_db() as con:
+        _seed_chunks(con, 30)
     calls: list[int] = []
 
-    def fake_embed(texts):
+    def fake(texts):
         calls.append(len(texts))
-        return [[0.0] * 768 for _ in texts], 4_000_000  # 호출 1번 = 400만 토큰 = $0.60
+        if len(calls) == 2:
+            raise RuntimeError("429 RESOURCE_EXHAUSTED: quota exceeded")
+        return [[0.0] * 768 for _ in texts], 10
 
-    monkeypatch.setattr(lake_batch, "_embed_batch", fake_embed)
-    lake_batch.cmd_embed(SimpleNamespace(pilot=False, max_usd=1.0))
-    assert calls == [100, 100]  # $0.60 → $1.20에서 멈춤, 3번째 호출 없음
+    monkeypatch.setattr(lake_batch, "_embed_once", fake)
+    monkeypatch.setattr(lake_batch, "batch_size_for", lambda tpm, avg, cap=100: 5)
+    lake_batch.cmd_embed(_embed_args())
+    assert len(calls) == 2  # 성공 1번 + 429 1번, 재시도 없음
+    lake_batch.cmd_embed(_embed_args())  # 같은 한도 하루에 다시 실행
+    assert len(calls) == 2
     with lake_db() as con:
-        assert con.execute("select count(*) from lake.vectors").fetchone()[0] == 200
+        assert con.execute("select count(*) from lake.vectors").fetchone()[0] == 5
+        assert con.execute("select count(*) from lake.embed_log where http429").fetchone()[0] == 1
+
+
+def test_quota_day_and_window_in_korean_time():
+    """한도 하루는 태평양 자정(KST 오후 5시, 겨울 기준)에 바뀌고, 실행 시간대는 KST 새벽 1~7시다."""
+    from datetime import datetime
+
+    kst = lake_batch.KST
+    before = datetime(2026, 12, 8, 16, 59, tzinfo=kst).astimezone(UTC)
+    after = datetime(2026, 12, 8, 17, 0, tzinfo=kst).astimezone(UTC)
+    assert lake_batch.quota_day_start(before) != lake_batch.quota_day_start(after)
+    assert lake_batch.quota_day_start(after) == after
+    assert lake_batch.in_window(datetime(2026, 12, 9, 1, 30, tzinfo=kst), "01-07")
+    assert not lake_batch.in_window(datetime(2026, 12, 9, 7, 0, tzinfo=kst), "01-07")
+    assert not lake_batch.in_window(datetime(2026, 12, 9, 23, 0, tzinfo=kst), "01-07")
+
+
+def test_batch_size_fits_tokens_per_minute():
+    """분당 토큰 한도의 90% 안에 들어가게 한 번에 보낼 조각 수를 줄인다."""
+    assert lake_batch.batch_size_for(30_000, 400) == 67
+    assert lake_batch.batch_size_for(10_000_000, 400) == 100
+    assert lake_batch.batch_size_for(100, 400) == 1

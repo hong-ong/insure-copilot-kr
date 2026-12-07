@@ -13,11 +13,13 @@
 # 실행 (8.3 짧은 경로에서):
 #   .venv\Scripts\python.exe scripts\lake_batch.py init                    # 스키마 만들고 매니페스트 등록
 #   .venv\Scripts\python.exe scripts\lake_batch.py parse  [--pilot]        # 파싱·청킹 (API 호출 없음)
-#   .venv\Scripts\python.exe scripts\lake_batch.py embed  [--pilot] [--max-usd 5]   # 임베딩 (유료 API)
-#   .venv\Scripts\python.exe scripts\lake_batch.py run    [--max-usd 50]   # parse + embed를 계속 반복
+#   .venv\Scripts\python.exe scripts\lake_batch.py embed --free-tier-confirmed 2026-12-08 --rpd <AI Studio 값> [--pilot]
+#                                                         # 무료 한도 안에서만 임베딩 (하루 몫·429·시간대에 닿으면 멈춤)
+#   .venv\Scripts\python.exe scripts\lake_batch.py run   (embed와 같은 인자)   # 파싱 → 임베딩 → 진행 기록, 매일 새벽 예약용
+#   .venv\Scripts\python.exe scripts\lake_batch.py report                  # 진행 기록 한 줄 (daily_log.md)
 #   .venv\Scripts\python.exe scripts\lake_batch.py status                  # 진행률·비용·실패 요약
 #
-# --pilot: data/manifest.csv의 9개 판만 대상으로 한다.
+# --pilot: data/lake_pilot.csv(선정 기준으로 고른 파일럿 후보)의 판만 대상으로 한다. 없으면 data/manifest.csv.
 
 from __future__ import annotations
 
@@ -25,11 +27,14 @@ import argparse
 import csv
 import hashlib
 import io
+import math
 import os
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from datetime import UTC, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -39,8 +44,8 @@ LAKE = Path(r"E:\insure-copilot-data\lake")
 DSN = os.getenv("LAKE_DSN", "host=localhost port=54329 user=postgres dbname=lake")
 PAGE_BREAK = "\f"
 EMBED_BATCH = 100  # 한 번의 API 호출에 넣는 조각 수 (Gemini batchEmbedContents 한도 100)
-PRICE_PER_M_TOKENS = 0.15  # gemini-embedding-001 입력 100만 토큰당 달러 (2026-12 공식 가격)
-CHARS_PER_TOKEN = 1.0  # 토큰 수를 모를 때 쓰는 근사값 — scripts/lake_survey.py 측정으로 갱신
+PRICE_PER_M_TOKENS = 0.15  # 유료였다면 낼 금액 계산용 (gemini-embedding-001, 2026-12 공식 가격). 실제로는 내지 않는다
+MEASURED_CHARS_PER_TOKEN = 1.29  # Gemini countTokens로 잰 한글 약관 글자/토큰 (2026-12-07)
 
 SCHEMA = """
 create extension if not exists vector;
@@ -80,6 +85,9 @@ create table if not exists lake.embed_log (
   id bigserial primary key, at timestamptz default now(),
   n_texts int, tokens int, usd numeric(12,6), error text
 );
+-- 무료 한도 운영용 칸 (usd = 실제 청구액, est_paid_usd = 유료였다면 냈을 금액)
+alter table lake.embed_log add column if not exists est_paid_usd numeric(12,6);
+alter table lake.embed_log add column if not exists http429 boolean default false;
 """
 
 
@@ -163,10 +171,14 @@ def parse_file(file: str, product: str) -> dict:
 
 def cmd_init(args) -> None:
     """스키마를 만들고, 1단계 매니페스트(manifest_full.csv)를 lake.files에 등록한다. 이미 있는 행의 상태는 그대로 둔다."""
-    pilot_names = {
-        r["file_name"]
-        for r in csv.DictReader(open(ROOT / "data" / "manifest.csv", encoding="utf-8"))
-    }
+    pilot_csv = ROOT / "data" / "lake_pilot.csv"
+    if pilot_csv.exists():  # 선정 기준으로 고른 파일럿 후보 (승인 문서 "파일럿 선정 기준과 후보")
+        pilot_names = {r["file"] for r in csv.DictReader(open(pilot_csv, encoding="utf-8"))}
+    else:
+        pilot_names = {
+            r["file_name"]
+            for r in csv.DictReader(open(ROOT / "data" / "manifest.csv", encoding="utf-8"))
+        }
     with connect() as con:
         con.execute(SCHEMA)
         rows = list(csv.DictReader(open(LAKE / "manifest_full.csv", encoding="utf-8-sig")))
@@ -306,88 +318,169 @@ def _pending_texts(con, pilot: bool, limit: int) -> list[tuple[str, str]]:
 
 
 def _spent_usd(con) -> float:
-    """지금까지 임베딩에 쓴 비용(달러)을 장부에서 합산한다."""
+    """지금까지 실제로 청구된 비용(달러)을 장부에서 합산한다. 무료 등급에서는 늘 0이어야 한다."""
     return float(con.execute("select coalesce(sum(usd),0) from lake.embed_log").fetchone()[0])
 
 
-def _embed_batch(texts: list[str]) -> tuple[list[list[float]], int]:
-    """LiteLLM을 거쳐 Gemini 임베딩을 한 번 호출한다. 429(속도 제한)면 기다렸다가 다시 시도한다."""
+# ---------- 무료 한도 운영 (2026-12-07 재홍 결정: 무료 한도 안에서만, 여러 날에 걸쳐, 추가 비용 절대 없음) ----------
+
+KST = ZoneInfo("Asia/Seoul")
+PACIFIC = ZoneInfo(
+    "America/Los_Angeles"
+)  # Gemini 하루 한도는 태평양 시간 자정에 초기화 (KST 오후 5시, 서머타임엔 4시)
+DEMO_RESERVE_RATIO = 0.3  # 하루 요청 한도 중 데모 질문용으로 남겨 둘 몫
+DEMO_RESERVE_MIN = 200
+
+
+def quota_day_start(now_utc: datetime) -> datetime:
+    """지금이 속한 '한도 하루'가 시작된 시각(태평양 시간 자정)을 UTC로 돌려준다."""
+    local = now_utc.astimezone(PACIFIC)
+    return local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC)
+
+
+def batch_budget(rpd: int) -> int:
+    """하루 요청 한도(RPD) 가운데 배치가 쓸 수 있는 요청 수. 30%(최소 200회)는 데모 질문용으로 남긴다."""
+    reserve = max(DEMO_RESERVE_MIN, math.ceil(rpd * DEMO_RESERVE_RATIO))
+    return max(0, rpd - reserve)
+
+
+def in_window(now_utc: datetime, window: str) -> bool:
+    """지금이 배치 실행 시간대(KST, 예: "01-07" = 새벽 1시~7시) 안인지 본다."""
+    start, end = (int(x) for x in window.split("-"))
+    return start <= now_utc.astimezone(KST).hour < end
+
+
+def batch_size_for(tpm: int, avg_tokens: float, cap: int = EMBED_BATCH) -> int:
+    """분당 토큰 한도(TPM)의 90% 안에 들어가도록 한 번에 보낼 조각 수를 정한다."""
+    return max(1, min(cap, int(tpm * 0.9 // max(avg_tokens, 1))))
+
+
+class QuotaStop(Exception):
+    """오늘 배치를 멈춰야 하는 사유 (한도 소진·429·시간대 밖 등). 다음 실행에서 이어서 한다."""
+
+
+def _is_rate_limited(e: Exception) -> bool:
+    """오류가 속도·하루 한도 초과(429)인지 본다."""
+    msg = str(e)
+    return "429" in msg or "RESOURCE_EXHAUSTED" in msg or "RateLimit" in type(e).__name__
+
+
+def _embed_once(texts: list[str]) -> tuple[list[list[float]], int]:
+    """LiteLLM을 거쳐 Gemini 임베딩을 정확히 한 번 호출한다. 재시도하지 않는다(429는 그날 멈춤 신호)."""
     import litellm
 
     from insure_copilot.config import settings
 
-    delay = 5.0
-    for attempt in range(8):
-        try:
-            resp = litellm.embedding(
-                model=settings.embedding_model,
-                input=texts,
-                dimensions=settings.embedding_dim,
-                task_type="RETRIEVAL_DOCUMENT",
-            )
-            tokens = (resp.usage.prompt_tokens if resp.usage else 0) or 0
-            return [d["embedding"] for d in resp.data], tokens
-        except Exception as e:
-            if attempt == 7:
-                raise
-            msg = str(e)
-            wait = delay * (2 if "429" in msg or "RESOURCE_EXHAUSTED" in msg else 1)
-            print(f"    재시도 {attempt + 1} ({wait:.0f}초 후): {msg[:120]}", flush=True)
-            time.sleep(wait)
-            delay = min(delay * 2, 300)
-    raise RuntimeError("unreachable")
+    resp = litellm.embedding(
+        model=settings.embedding_model,
+        input=texts,
+        dimensions=settings.embedding_dim,
+        task_type="RETRIEVAL_DOCUMENT",
+        num_retries=0,
+    )
+    tokens = (resp.usage.prompt_tokens if resp.usage else 0) or 0
+    return [d["embedding"] for d in resp.data], tokens
+
+
+def _quota_state(con, now_utc: datetime) -> tuple[int, bool]:
+    """오늘(한도 하루 기준) 배치가 보낸 요청 수와 429를 맞은 적이 있는지 돌려준다."""
+    since = quota_day_start(now_utc)
+    n, hit = con.execute(
+        "select count(*), coalesce(bool_or(http429), false) from lake.embed_log where at >= %s",
+        (since,),
+    ).fetchone()
+    return int(n), bool(hit)
+
+
+def _check_can_call(con, args, now_utc: datetime) -> None:
+    """API를 한 번 부르기 전에 멈춰야 할 이유가 있는지 확인하고, 있으면 QuotaStop을 던진다."""
+    billed = _spent_usd(con)
+    if billed > args.max_usd:
+        raise QuotaStop(
+            f"청구 비용 ${billed:.4f}이 상한 ${args.max_usd:.2f}을 넘음 — 즉시 멈추고 매니저에게 보고"
+        )
+    if not args.any_time and not in_window(now_utc, args.window):
+        raise QuotaStop(f"실행 시간대(KST {args.window}시) 밖")
+    used, hit429 = _quota_state(con, now_utc)
+    if hit429:
+        raise QuotaStop("오늘 429를 이미 맞음 — 다음 한도 하루(KST 오후 5시 이후 첫 새벽)에 이어서")
+    if used >= batch_budget(args.rpd):
+        raise QuotaStop(f"오늘 배치 몫 {batch_budget(args.rpd)}회 소진 (데모용 몫은 남겨 둠)")
 
 
 def cmd_embed(args) -> int:
-    """벡터가 없는 조각을 100개씩 임베딩해 lake.vectors에 저장한다. 비용 상한(--max-usd)에 닿으면 멈춘다."""
+    """무료 한도 안에서만 임베딩한다: 하루 몫·시간대·분당 한도를 지키고, 429면 재시도 없이 그날 멈춘다."""
+    if not args.free_tier_confirmed:
+        print(
+            "실행 거부: AI Studio에서 결제 계정이 연결되지 않은 무료 등급인지 확인한 날짜를 "
+            "--free-tier-confirmed YYYY-MM-DD 로 넘겨야 합니다.",
+            flush=True,
+        )
+        return 0
+    if not args.rpd:
+        print(
+            "실행 거부: AI Studio에서 확인한 임베딩 모델의 하루 요청 한도를 --rpd 로 넘겨야 합니다.",
+            flush=True,
+        )
+        return 0
     total_new = 0
+    min_gap = 60.0 / max(args.rpm, 1)
     with connect() as con:
-        while True:
-            spent = _spent_usd(con)
-            if spent >= args.max_usd:
-                print(f"비용 상한 도달: ${spent:.2f} ≥ ${args.max_usd:.2f} — 멈춤", flush=True)
-                return total_new
-            items = _pending_texts(con, args.pilot, 2000)
-            if not items:
-                print(
-                    f"임베딩할 조각 없음 · 이번 실행 {total_new}개 · 누적 ${spent:.2f}", flush=True
-                )
-                break
-            for i in range(0, len(items), EMBED_BATCH):
-                # 비용 상한은 호출마다 확인한다 (2,000개 묶음 단위로만 보면 상한을 넘겨 쓸 수 있다)
-                spent = _spent_usd(con)
-                if spent >= args.max_usd:
-                    print(f"비용 상한 도달: ${spent:.2f} ≥ ${args.max_usd:.2f} — 멈춤", flush=True)
-                    return total_new
-                part = items[i : i + EMBED_BATCH]
-                try:
-                    vecs, tokens = _embed_batch([t for _, t in part])
-                except Exception as e:
-                    con.execute(
-                        "insert into lake.embed_log (n_texts, tokens, usd, error) values (%s,0,0,%s)",
-                        (len(part), str(e)[:500]),
-                    )
-                    print(f"  임베딩 실패, 다음 실행 때 다시: {str(e)[:200]}", flush=True)
-                    return total_new
-                if not tokens:
-                    tokens = int(sum(len(t) for _, t in part) / CHARS_PER_TOKEN)
-                usd = tokens / 1e6 * PRICE_PER_M_TOKENS
-                with con.transaction(), con.cursor() as cur:
-                    cur.executemany(
-                        "insert into lake.vectors (text_hash, tokens, embedding) values (%s,%s,%s::vector)"
-                        " on conflict do nothing",
-                        [
-                            (h, None, "[" + ",".join(f"{x:.6f}" for x in v) + "]")
-                            for (h, _), v in zip(part, vecs, strict=True)
-                        ],
-                    )
-                    cur.execute(
-                        "insert into lake.embed_log (n_texts, tokens, usd) values (%s,%s,%s)",
-                        (len(part), tokens, usd),
-                    )
-                total_new += len(part)
-                if total_new % 1000 < EMBED_BATCH:
-                    print(f"  임베딩 {total_new}개 · 누적 ${_spent_usd(con):.2f}", flush=True)
+        try:
+            while True:
+                items = _pending_texts(con, args.pilot, 2000)
+                if not items:
+                    print(f"임베딩할 조각 없음 · 이번 실행 {total_new}개", flush=True)
+                    break
+                avg_tokens = sum(len(t) for _, t in items) / len(items) / MEASURED_CHARS_PER_TOKEN
+                size = batch_size_for(args.tpm, avg_tokens)
+                for i in range(0, len(items), size):
+                    now = datetime.now(UTC)
+                    _check_can_call(con, args, now)
+                    part = items[i : i + size]
+                    started = time.monotonic()
+                    try:
+                        vecs, tokens = _embed_once([t for _, t in part])
+                    except Exception as e:
+                        limited = _is_rate_limited(e)
+                        con.execute(
+                            "insert into lake.embed_log (n_texts, tokens, usd, est_paid_usd, http429, error)"
+                            " values (%s,0,0,0,%s,%s)",
+                            (len(part), limited, str(e)[:500]),
+                        )
+                        raise QuotaStop(
+                            (
+                                "429 — 오늘은 여기서 멈춤: "
+                                if limited
+                                else "API 오류 — 다음 실행에서 이어서: "
+                            )
+                            + str(e)[:160]
+                        ) from e
+                    if not tokens:
+                        tokens = int(sum(len(t) for _, t in part) / MEASURED_CHARS_PER_TOKEN)
+                    with con.transaction(), con.cursor() as cur:
+                        cur.executemany(
+                            "insert into lake.vectors (text_hash, tokens, embedding) values (%s,%s,%s::vector)"
+                            " on conflict do nothing",
+                            [
+                                (h, None, "[" + ",".join(f"{x:.6f}" for x in v) + "]")
+                                for (h, _), v in zip(part, vecs, strict=True)
+                            ],
+                        )
+                        # usd = 실제 청구액(무료 등급이면 0), est_paid_usd = 유료였다면 냈을 금액(기록용)
+                        cur.execute(
+                            "insert into lake.embed_log (n_texts, tokens, usd, est_paid_usd, http429)"
+                            " values (%s,%s,0,%s,false)",
+                            (len(part), tokens, tokens / 1e6 * PRICE_PER_M_TOKENS),
+                        )
+                    total_new += len(part)
+                    if total_new % 1000 < size:
+                        print(f"  임베딩 {total_new}개", flush=True)
+                    # 분당 요청·토큰 한도를 넘지 않게 쉬어 간다
+                    gap = max(min_gap, tokens / (args.tpm * 0.9) * 60)
+                    time.sleep(max(0.0, gap - (time.monotonic() - started)))
+        except QuotaStop as stop:
+            print(f"멈춤: {stop}", flush=True)
         # 벡터가 다 생긴 파일은 embedded로 올린다
         con.execute(
             """update lake.files f set status='embedded', updated_at=now()
@@ -396,6 +489,45 @@ def cmd_embed(args) -> int:
                  where c.file=f.file and v.text_hash is null)"""
         )
     return total_new
+
+
+def cmd_report(args) -> None:
+    """매일 아침 진행 기록을 daily_log.md에 한 줄 덧붙인다: 처리·남은 조각, 예상 남은 날, 429 여부."""
+    now = datetime.now(UTC)
+    with connect() as con:
+        done_total = con.execute("select count(*) from lake.vectors").fetchone()[0]
+        last24 = con.execute(
+            "select coalesce(sum(n_texts) filter (where error is null),0), count(*),"
+            " coalesce(bool_or(http429),false) from lake.embed_log where at >= now() - interval '24 hours'"
+        ).fetchone()
+        remaining = con.execute(
+            """select count(distinct c.text_hash) from lake.chunks c join lake.files f using (file)
+               where f.status='parsed' and f.hangul_score >= 0.9 and f.file not like '%%변경대비%%'
+                 and not exists (select 1 from lake.vectors v where v.text_hash = c.text_hash)"""
+        ).fetchone()[0]
+        per_night = con.execute(
+            "select coalesce(sum(n_texts) filter (where error is null),0) / 3.0 from lake.embed_log"
+            " where at >= now() - interval '3 days'"
+        ).fetchone()[0]
+        billed = _spent_usd(con)
+    days = (
+        f"{math.ceil(remaining / float(per_night))}일" if per_night else "계산 불가(최근 처리 없음)"
+    )
+    line = (
+        f"| {now.astimezone(KST):%Y-%m-%d %H:%M} | {last24[0]:,} | {done_total:,} | {remaining:,} | {days} "
+        f"| {'예' if last24[2] else '아니오'} | 서비스 로그 확인 | ${billed:.2f} |\n"
+    )
+    log = LAKE / "daily_log.md"
+    if not log.exists():
+        log.write_text(
+            "# 0번 임베딩 진행 기록 (무료 한도 운영)\n\n"
+            "| 기록 시각(KST) | 지난 24시간 처리 조각 | 누적 벡터 | 남은 조각 | 예상 남은 날 | 배치 429 | 데모 429 | 청구액 |\n"
+            "| --- | --- | --- | --- | --- | --- | --- | --- |\n",
+            encoding="utf-8",
+        )
+    with open(log, "a", encoding="utf-8") as f:
+        f.write(line)
+    print(line, end="")
 
 
 def cmd_status(args) -> None:
@@ -420,19 +552,10 @@ def cmd_status(args) -> None:
 
 
 def cmd_run(args) -> None:
-    """파싱과 임베딩을 번갈아 계속 돌린다. PC가 켜져 있는 동안 남은 일이 없을 때까지 이어서 처리한다."""
-    while True:
-        cmd_parse(args)
-        n = cmd_embed(args)
-        with connect() as con:
-            left = con.execute("select count(*) from lake.files where status='pending'").fetchone()[
-                0
-            ]
-            spent = _spent_usd(con)
-        if spent >= args.max_usd or (left == 0 and n == 0):
-            break
-        if n == 0:
-            time.sleep(60)  # 속도 제한·네트워크 오류로 멈췄으면 잠시 쉬고 다시
+    """남은 파싱을 마치고 무료 한도 안에서 임베딩한 뒤, 그날 진행 기록을 남기고 끝낸다 (매일 새벽 예약 실행용)."""
+    cmd_parse(args)  # API 비용 없음
+    cmd_embed(args)  # 하루 몫·429·시간대에 닿으면 스스로 멈춤 → 다음 날 이어서
+    cmd_report(args)
     cmd_status(args)
 
 
@@ -440,10 +563,22 @@ if __name__ == "__main__":
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", line_buffering=True)
     os.environ.pop("SSLKEYLOGFILE", None)  # Avast가 넣는 값 — OpenSSL이 죽는 문제 회피
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["init", "parse", "embed", "run", "status"])
+    ap.add_argument("cmd", choices=["init", "parse", "embed", "run", "status", "report"])
     ap.add_argument("--pilot", action="store_true")
     ap.add_argument("--workers", type=int, default=8)
-    ap.add_argument("--max-usd", type=float, default=1.0)
+    ap.add_argument("--max-usd", type=float, default=0.0, help="실제 청구액 상한. 무료 운영이라 0")
+    ap.add_argument(
+        "--free-tier-confirmed", default="", help="AI Studio에서 결제 계정 미연결을 확인한 날짜"
+    )
+    ap.add_argument("--rpd", type=int, default=0, help="AI Studio에서 확인한 임베딩 하루 요청 한도")
+    ap.add_argument("--rpm", type=int, default=60, help="임베딩 분당 요청 한도")
+    ap.add_argument("--tpm", type=int, default=30000, help="임베딩 분당 토큰 한도")
+    ap.add_argument("--window", default="01-07", help="실행 시간대 KST (시작-끝 시)")
+    ap.add_argument(
+        "--any-time",
+        action="store_true",
+        help="시간대 제한 없이 (파일럿처럼 사용자가 따로 승인한 경우만)",
+    )
     a = ap.parse_args()
     {
         "init": cmd_init,
@@ -451,4 +586,5 @@ if __name__ == "__main__":
         "embed": cmd_embed,
         "run": cmd_run,
         "status": cmd_status,
+        "report": cmd_report,
     }[a.cmd](a)
