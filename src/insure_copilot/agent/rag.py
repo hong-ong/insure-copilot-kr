@@ -157,6 +157,13 @@ def answer_rag(client: Client, question: str, history: list[dict], as_of: str | 
             meta={**base_meta, "reason": "prompt_leak", "refusal_kind": "prompt_injection"},
         )
 
+    # 본문에 번호 없이 citations 배열에만 번호를 준 경우: 끝에 붙여 마지막 줄의 근거로 본다
+    if not _REF_GROUP.search(answer_text):
+        listed = [re.sub(r"\D", "", str(r)) for r in data.get("citations") or []]
+        listed = [n for n in dict.fromkeys(listed) if n and 0 < int(n) <= len(hits)]
+        if listed:
+            answer_text += " " + "".join(f"[S{n}]" for n in listed)
+
     # 답변 검증 (주장 단위): 문장마다 인용 근거에 그 숫자·날짜가 있는지 → (설정 시) LLM 주장 판정
     # citations 배열에만 있고 본문에 번호가 없으면, 번호 없는 문장은 숫자 검사에서 막힌다.
     check = verify_answer(question, answer_text, hits, use_judge=settings.claim_judge)

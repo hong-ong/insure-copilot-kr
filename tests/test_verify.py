@@ -63,9 +63,11 @@ def test_calculation_from_question_numbers_is_allowed():
     assert check(a, q).passed
 
 
-def test_uncited_fact_is_blocked():
+def test_uncited_fact_gets_source_or_is_blocked():
     r = check("도수치료 한도는 300만원입니다.")
-    assert not r.passed and r.reason == "uncited_fact"
+    assert r.passed and r.answer == "도수치료 한도는 300만원입니다 [S1]."
+    r = check("도수치료 한도는 700만원입니다.")
+    assert not r.passed and r.reason == "fabricated_number"
 
 
 def test_citation_at_paragraph_end_is_inherited():
@@ -111,3 +113,18 @@ def test_llm_judge_failure_falls_back_to_rule_layer(monkeypatch):
     assert ok.passed and ok.judge == "unavailable"
     bad = check("도수치료는 연간 999만원까지 보상합니다 [S1].", use_judge=True)
     assert not bad.passed  # 판정이 죽어도 규칙 층은 그대로 막는다
+
+
+def test_line_end_citation_is_inherited_within_line_only():
+    r = check("도수치료는 연간 300만원입니다. 횟수는 50회입니다 [S1]\n자기부담금은 50%입니다 [S2].")
+    assert r.passed and [c.refs for c in r.claims if c.text.strip()][:2] == [[1], [1]]
+    r = check("도수치료는 연간 300만원입니다.\n횟수는 50회입니다 [S1]")
+    first = r.claims[0]
+    assert (
+        not first.inherited and first.status == "citation_fixed"
+    )  # 줄을 넘어 물려받지 않고, 숫자로 찾아 달아 줌
+
+
+def test_year_and_month_day_mentions_are_not_false_alarms():
+    assert check("2026년 개정 이후 자기부담금은 50%입니다 [S2].").passed
+    assert check("4월 1일 이후 가입자는 자기부담금 50%입니다 [S2].").passed

@@ -9,7 +9,7 @@
     - 근거 어디에도 없는 숫자          → 막는다 (지어낸 숫자)
     - 다른 근거에는 있는 숫자          → 번호를 고쳐 단다 (인용 번호만 잘못 단 경우)
     - 질문의 숫자로 계산한 값           → 허용 (예: 10만원 × 자기부담 30% → 3만원, 7만원)
-    - 숫자가 있는데 인용이 없는 주장     → 막는다
+    - 숫자가 있는데 인용이 없는 주장     → 숫자가 모두 있는 근거를 찾아 달아 준다 (못 찾으면 막는다)
 2층 (LLM 판정, 설정 CLAIM_JUDGE=on일 때)
     인용이 달린 주장마다 "근거가 이 주장을 뒷받침하는가"를 LLM에게 묻는다.
     unsupported 가 하나라도 있으면 막는다. 뒷받침된 비율을 faithfulness로 기록한다 (평가 지표 재료).
@@ -63,6 +63,8 @@ _DATE = re.compile(
 )
 _YEAR = re.compile(r"(?<!\d)((?:19|20)\d{2})\s*년")
 _FRACTION = re.compile(r"100\s*분\s*의\s*(\d+(?:\.\d+)?)")
+# 연도 없는 "4월 1일"·"4월" — 숫자 대조에서 뺀다 (판·적용일은 연도가 붙은 날짜로 따로 본다)
+_MONTH_DAY = re.compile(r"(?<!\d)\d{1,2}\s*월(?:\s*\d{1,2}\s*일)?")
 
 Token = tuple[str, float]
 
@@ -84,7 +86,7 @@ def dates(text: str) -> set[str]:
 
 def numbers(text: str) -> list[Token]:
     """글 속 숫자를 (종류, 값)으로 뽑는다 (금액은 원 단위로 환산해서 '300만원'과 '3,000,000원'을 같게 본다)."""
-    text = _DATE.sub(" ", _YEAR.sub(" ", _prep(text)))
+    text = _MONTH_DAY.sub(" ", _DATE.sub(" ", _YEAR.sub(" ", _prep(text))))
     out: list[Token] = []
     for raw, unit in _NUM.findall(text):
         value = float(raw.replace(",", ""))
@@ -131,9 +133,7 @@ class Claim:
 
     text: str
     refs: list[int]
-    status: str = (
-        "ok"  # ok · no_fact · uncited_fact · fabricated_number · citation_fixed · judge_unsupported
-    )
+    status: str = "ok"  # ok · no_fact · fabricated_number · citation_fixed · judge_unsupported
     detail: str = ""
     inherited: bool = False
 
@@ -176,17 +176,28 @@ def split_claims(answer: str) -> list[Claim]:
             continue
         refs = [int(n) for g in _REF_GROUP.findall(piece) for n in _REF_NUM.findall(g)]
         claims.append(Claim(text=piece, refs=list(dict.fromkeys(refs))))
-    # 인용 번호를 문단 끝에 몰아 단 경우: 번호 없는 문장은 같은 줄의 다음(없으면 앞) 문장 번호를 물려받는다
+    # 인용 번호를 문장 끝마다 달지 않고 줄 끝에 몰아 단 경우: 번호 없는 문장은 같은 줄의
+    # 다음 문장 번호(없으면 같은 줄 앞 문장 번호)를 물려받는다. 줄을 넘어가지는 않는다.
     for i, c in enumerate(claims):
         if c.refs or not c.text.strip():
             continue
-        for j in list(range(i + 1, len(claims))) + list(range(i - 1, -1, -1)):
-            other = claims[j]
-            if "\n" in other.text and j > i:
-                break
-            if other.refs:
-                c.refs, c.inherited = list(other.refs), True
-                break
+        found: list[int] = []
+        if not c.text.endswith("\n"):
+            for other in claims[i + 1 :]:
+                if other.refs:
+                    found = other.refs
+                    break
+                if other.text.endswith("\n"):
+                    break
+        if not found:
+            for other in reversed(claims[:i]):
+                if other.text.endswith("\n"):
+                    break
+                if other.refs:
+                    found = other.refs
+                    break
+        if found:
+            c.refs, c.inherited = list(found), True
     return claims
 
 
@@ -245,6 +256,7 @@ def verify_answer(
     claims = split_claims(answer)
     q_nums = numbers(question)
     all_dates = dates(question) | {d for h in hits for d in dates(_source(h))}
+    all_dates |= {d[:4] for d in all_dates}  # "2026.04 판"이 있으면 "2026년"도 근거 있는 날짜
     hit_nums = [numbers(_source(h)) for h in hits]
     failures: list[str] = []
 
@@ -258,11 +270,10 @@ def verify_answer(
             if not c.refs:
                 c.status = "no_fact"
             continue
+        # 번호가 없는 주장도 그대로 막지 않는다: 숫자가 모두 어떤 근거에 있으면 그 근거를 달아 주고,
+        # 하나라도 근거에 없으면 아래에서 '지어낸 숫자'로 막는다
         valid_refs = [r for r in c.refs if 0 < r <= len(hits)]
-        if not valid_refs:
-            c.status, c.detail = "uncited_fact", "숫자·날짜가 있는데 근거 번호가 없음"
-            failures.append("uncited_fact")
-            continue
+        c.refs = valid_refs
         own = [t for r in valid_refs for t in hit_nums[r - 1]]
         allowed = own + q_nums
         allowed_all = allowed + _derived(allowed)
@@ -294,7 +305,10 @@ def verify_answer(
         else:
             if fixes:
                 fixes = [f for f in dict.fromkeys(fixes) if f not in c.refs]
-                if own_supported == 0:
+                if not c.refs:
+                    c.detail = f"근거 번호 없음 → 숫자가 있는 근거 {fixes}를 달아 줌"
+                    c.refs = fixes
+                elif own_supported == 0:
                     # 단 번호가 주장의 숫자를 하나도 뒷받침하지 못함 → 번호를 바꿔 단다
                     c.detail = f"근거 번호 교체 {c.refs} → {fixes}"
                     c.refs = fixes

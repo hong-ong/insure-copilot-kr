@@ -168,3 +168,15 @@ def test_blanket_guarantee_phrase_is_blocked(monkeypatch):
     }
     monkeypatch.setattr(rag, "complete_json", _llm(a))
     assert rag.answer_rag(None, "q", [], None).refused
+
+
+def test_citations_array_only_is_still_used(monkeypatch):
+    monkeypatch.setattr(rag, "search", lambda *a, **k: _hits())
+    monkeypatch.setattr(rag, "previous_versions", lambda *a, **k: [])
+    monkeypatch.setattr(
+        rag, "complete_json", _llm({"answer": "의사 소견서가 필요합니다.", "citations": ["S5"]})
+    )
+    out = rag.answer_rag(None, "q", [], None)
+    assert (
+        not out.refused and [h.id for h in out.citations] == ["c5"] and out.content.endswith("[1]")
+    )
