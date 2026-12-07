@@ -96,6 +96,16 @@ def scan(workers: int) -> None:
     print("끝", flush=True)
 
 
+def first_file_by_hash(rows: list[dict], sale_from_of: dict[str, str]) -> dict[str, str]:
+    """내용 해시마다 '원본'으로 삼을 파일을 고른다: 판매 시작이 가장 이른 파일(같으면 이름순). 나머지는 중복으로 본다."""
+    first: dict[str, str] = {}
+    for r in sorted(rows, key=lambda r: (sale_from_of.get(r["file"], ""), r["file"])):
+        sha = r.get("sha256")
+        if sha and sha not in first:
+            first[sha] = r["file"]
+    return first
+
+
 def build_manifest() -> None:
     """훑은 결과에 상품·판매기간 정보를 붙이고, 내용이 같은 파일(해시 동일)을 묶어 전체 매니페스트 CSV를 쓴다."""
     meta: dict[str, dict] = {}
@@ -117,13 +127,7 @@ def build_manifest() -> None:
                     },
                 )
     rows = [json.loads(line) for line in open(LAKE / "survey_files.jsonl", encoding="utf-8")]
-    first_by_hash: dict[str, str] = {}
-    for r in sorted(
-        rows, key=lambda r: (meta.get(r["file"], {}).get("sale_from") or "", r["file"])
-    ):
-        sha = r.get("sha256")
-        if sha and sha not in first_by_hash:
-            first_by_hash[sha] = r["file"]
+    first_by_hash = first_file_by_hash(rows, {f: m.get("sale_from") or "" for f, m in meta.items()})
     fields = [
         "file",
         "product_id",

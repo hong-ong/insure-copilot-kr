@@ -231,6 +231,24 @@ def _save_parsed(con, res: dict) -> None:
         )
 
 
+def _run_parse(todo: list[tuple[str, str]], workers: int):
+    """파싱을 돌려 (파일, 결과, 오류)를 끝나는 순서대로 내놓는다. workers가 1 이하면 병렬 없이 이 프로세스에서 돈다(테스트용)."""
+    if workers <= 1:
+        for f, p in todo:
+            try:
+                yield f, parse_file(f, p), None
+            except Exception as e:
+                yield f, None, e
+        return
+    with ProcessPoolExecutor(workers) as ex:
+        futs = {ex.submit(parse_file, f, p): f for f, p in todo}
+        for fut in as_completed(futs):
+            try:
+                yield futs[fut], fut.result(), None
+            except Exception as e:
+                yield futs[fut], None, e
+
+
 def cmd_parse(args) -> None:
     """대기(pending) 파일을 병렬로 파싱·청킹해 lake.chunks에 넣는다. API 호출이 없어 비용이 들지 않는다."""
     with connect() as con:
@@ -240,34 +258,29 @@ def cmd_parse(args) -> None:
         ).fetchall()
         print(f"파싱 대상 {len(todo)}개", flush=True)
         started, done = time.time(), 0
-        with ProcessPoolExecutor(args.workers) as ex:
-            futs = {ex.submit(parse_file, f, p): f for f, p in todo}
-            for fut in as_completed(futs):
-                f = futs[fut]
-                try:
-                    res = fut.result()
-                except Exception as e:
-                    res = {
+        for f, res, err in _run_parse(todo, args.workers):
+            if err is not None:
+                res = {
+                    "file": f,
+                    "status": "failed",
+                    "chunks": [],
+                    "error": f"{type(err).__name__}: {err}"[:500],
+                }
+            try:
+                _save_parsed(con, res)
+            except Exception as e:  # 저장 실패도 파일 하나의 실패로 기록하고 계속한다
+                _save_parsed(
+                    con,
+                    {
                         "file": f,
                         "status": "failed",
                         "chunks": [],
-                        "error": f"{type(e).__name__}: {e}"[:500],
-                    }
-                try:
-                    _save_parsed(con, res)
-                except Exception as e:  # 저장 실패도 파일 하나의 실패로 기록하고 계속한다
-                    _save_parsed(
-                        con,
-                        {
-                            "file": f,
-                            "status": "failed",
-                            "chunks": [],
-                            "error": f"save: {type(e).__name__}: {e}"[:500],
-                        },
-                    )
-                done += 1
-                if done % 50 == 0 or done == len(todo):
-                    print(f"  {done}/{len(todo)} · {time.time() - started:,.0f}초", flush=True)
+                        "error": f"save: {type(e).__name__}: {e}"[:500],
+                    },
+                )
+            done += 1
+            if done % 50 == 0 or done == len(todo):
+                print(f"  {done}/{len(todo)} · {time.time() - started:,.0f}초", flush=True)
 
 
 def _pending_texts(con, pilot: bool, limit: int) -> list[tuple[str, str]]:
@@ -341,6 +354,11 @@ def cmd_embed(args) -> int:
                 )
                 break
             for i in range(0, len(items), EMBED_BATCH):
+                # 비용 상한은 호출마다 확인한다 (2,000개 묶음 단위로만 보면 상한을 넘겨 쓸 수 있다)
+                spent = _spent_usd(con)
+                if spent >= args.max_usd:
+                    print(f"비용 상한 도달: ${spent:.2f} ≥ ${args.max_usd:.2f} — 멈춤", flush=True)
+                    return total_new
                 part = items[i : i + EMBED_BATCH]
                 try:
                     vecs, tokens = _embed_batch([t for _, t in part])
