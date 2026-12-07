@@ -163,6 +163,41 @@ def measure(a) -> None:
     print(json.dumps(result, ensure_ascii=False, indent=1))
 
 
+def review_samples(a) -> None:
+    """눈 검수 표본을 뽑는다: 층(조항·항·별표·인용법령·기타)마다 무작위 조각을 원본 쪽 글과 나란히 파일로 쓴다."""
+    import pymupdf
+
+    rnd = random.Random(a.seed)
+    strata = {
+        "조항": "article_no like '제%%' and paragraph_no is null and heading not like '%%인용법령%%'",
+        "항": "paragraph_no is not null",
+        "별표": "article_no ~ '^(별표|부표|별첨)'",
+        "인용법령": "heading like '%%인용법령%%'",
+        "위치 번호 없음": "article_no is null",
+    }
+    quota = {"조항": 6, "항": 5, "별표": 6, "인용법령": 3, "위치 번호 없음": 4}
+    out, n = [], 0
+    with connect() as con:
+        for name, where in strata.items():
+            rows = con.execute(
+                "select c.file, c.seq, c.chunk_key, c.heading, c.page, c.text from lake.chunks c"
+                " tablesample system (0.5) join lake.files f using (file)"
+                f" where f.status = 'parsed' and {where} limit 400"
+            ).fetchall()
+            for f, seq, key, heading, page, text in rnd.sample(rows, min(quota[name], len(rows))):
+                n += 1
+                with pymupdf.open(KYOBO / "terms" / f) as doc:
+                    lo, hi = max(0, (page or 1) - 1), min(doc.page_count, (page or 1) + 1)
+                    orig = "\n".join(doc.load_page(i).get_text("text") for i in range(lo, hi))
+                out.append(
+                    f"=== R{n:02d} [{name}] {f} · 조각 {seq} · {key} · p{page}\n제목: {heading}\n"
+                    f"--- 조각 ---\n{text}\n--- 원본 p{lo + 1}~{hi} (PyMuPDF 기본 추출) ---\n{orig[:4000]}\n"
+                )
+    path = LAKE / "qa_review2_samples.txt"
+    path.write_text("\n".join(out), encoding="utf-8")
+    print(f"눈 검수 표본 {n}건 → {path}")
+
+
 def main() -> None:
     """표본 파일로 머리글 섞임·쪽번호 섞임·표 흩어짐 비율을 재고, 눈 검수용 표본을 파일로 쓴다."""
     ap = argparse.ArgumentParser()
@@ -174,9 +209,13 @@ def main() -> None:
         "--live", action="store_true", help="측정 때 지금 코드로 다시 파싱한 결과도 잰다"
     )
     ap.add_argument("--per-file", type=int, default=50, help="측정 때 파일마다 뽑을 조각 수")
+    ap.add_argument("--review", action="store_true", help="눈 검수 표본 24건을 원본 쪽 글과 나란히 쓴다")
     a = ap.parse_args()
     if a.measure:
         measure(a)
+        return
+    if a.review:
+        review_samples(a)
         return
     rnd = random.Random(a.seed)
 

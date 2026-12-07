@@ -21,7 +21,10 @@ ARTICLE_RE = re.compile(
     re.M,
 )
 PARAGRAPH_RE = re.compile(r"(?:(?<=\n)|^)[ \t\f]*([①-⑳])", re.M)
-PART_RE = re.compile(r"^[ \t\f#]*(?:<\s*)?(별표\s*\d*|[^\n]{0,30}특별약관)\s*(?:>)?\s*$", re.M)
+# 단일 약관의 특약·별표 제목 줄: "별표1", "<별표1>", "( 별표 1 )"(옛 약관, 눈 검수 R08), "…특별약관"
+PART_RE = re.compile(
+    r"^[ \t\f#]*(?:[<\(（]\s*)?(별\s*표\s*\d*|[^\n]{0,30}특별약관)\s*(?:[>\)）])?\s*$", re.M
+)
 CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳"
 MAX_CHUNK_CHARS = 1200
 
@@ -208,7 +211,7 @@ def _is_real_start(text: str, m: re.Match) -> bool:
 def _section_title(text: str, at: int, floor: int) -> tuple[str | None, int]:
     """TODO(재홍): 무엇을 왜 하는가 한 문장"""
     # 제1조(목적) 위쪽 줄들(제1관 줄 제외)을 모아 구획 제목으로 쓴다. 문장 끝(…니다.)을 만나면 멈춘다.
-    lines, pos = [], at
+    lines, pos, title_at = [], at, at
     while len(lines) < TITLE_LOOKBACK and pos > floor:
         prev = text.rfind("\n", floor, pos - 1)
         line_start = prev + 1 if prev >= floor else floor
@@ -227,13 +230,15 @@ def _section_title(text: str, at: int, floor: int) -> tuple[str | None, int]:
         if re.search(r"\.{3,}|·{3,}|…\s*\d+$", line):
             break
         lines.insert(0, line)
+        title_at = line_start
     if not lines:
         return None, at
     title = _squash("".join(lines))
     title = re.sub(r"[￡£]", "", title)
     # 제목 줄이 두 번 찍힌 판("…특약 약관 / …특약 약관")은 "약관"으로 나눈 첫 조각만 쓴다
     title = next((p for p in re.split(r"약관", title) if p), title)
-    return title, pos
+    # 멈춘 줄(앞 문장)이 아니라 마지막으로 받아들인 제목 줄 시작을 돌려준다 (눈 검수 R22)
+    return title, title_at
 
 
 def _note_start(text: str, floor: int, pos: int) -> int | None:
@@ -268,6 +273,11 @@ def find_sections(text: str) -> list[Section]:
         if sentences:
             kind, name = "특약", _clean_name(sentences[-1].group(1))
             begin = min(sentences[-1].start(), title_pos)
+            # 적용 안내문 위에도 특약 제목이 한 벌 더 있으면(제목 → 안내문 → 제목 → 제1관) 거기서 시작한다.
+            # 안 그러면 위쪽 제목이 앞 구획(별표) 끝에 붙는다 (눈 검수 R22)
+            above, above_pos = _section_title(text, begin, floor)
+            if above and ("특약" in above or "약관" in above):
+                begin = above_pos
         elif i == 0 or (title and ("주계약" in title or "특약" not in title)):
             # 제목에 "특약"이 없으면 주계약의 다른 형(일반형 플러스 등)이다
             kind, name, begin = "주계약", f"주계약{_main_variant(title)}", title_pos
@@ -344,12 +354,29 @@ def _clean_name(name: str) -> str:
     return name
 
 
+def _is_toc_entry(text: str, at: int) -> bool:
+    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    # 별표 제목 줄과 그 아래 두 줄 안에서 점선 + 쪽번호로 끝나면 목차 줄이다
+    # ("( 별표 4 ) 적립이율 계산 / (제9조 … 관련)……..… 121"처럼 꼬리가 다음 줄로 넘어가기도 한다)
+    nl = at
+    for _ in range(3):
+        nl = text.find("\n", nl + 1)
+        if nl < 0:
+            nl = len(text)
+            break
+    return bool(re.search(r"[.…·]{3,}\s*\d+\s*$", text[at:nl], re.M))
+
+
 def _with_appendices(text: str, kind: str, name: str, begin: int, end: int) -> list[Section]:
     """TODO(재홍): 무엇을 왜 하는가 한 문장"""
     marks = [
         mk
         for mk in APPENDIX_RE.finditer(text, begin, end)
         if not APPENDIX_REF_TAIL_RE.search(text[mk.end(1) : mk.end()])
+        # 한 줄에 별표를 둘 이상 드는 줄("(별표 5) “…” 또는 (별표 6) “…")은 제목이 아니라 본문 참조다 (눈 검수 R12)
+        and not re.search(r"별\s*표|또\s*는", text[mk.end(1) : mk.end()])
+        # 목차 줄("( 별표 1 ) 보험금 지급기준표……91")도 별표 시작이 아니다 (눈 검수 R24)
+        and not _is_toc_entry(text, mk.end(1))
     ]
     if not marks:
         return [Section(kind, name, begin, end)]
@@ -372,6 +399,8 @@ def _split_structured(text: str, page_starts: list[int], sections: list[Section]
 
     def add(key, part, chapter, article_no, title, para_no, heading, start, end, piece, sec):
         """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+        if not piece.strip():  # 별표가 구획 첫 줄부터 시작하면 앞 몸통이 비어 빈 조각이 생긴다
+            return
         used[key] = used.get(key, 0) + 1
         if used[key] > 1:  # 구조 인식이 놓친 중복 → 키를 살리되 표시(~N)를 남겨 검수에서 센다
             key = f"{key}~{used[key]}"
@@ -562,16 +591,26 @@ def _is_bare_preamble(head: str) -> bool:
     조 번호 없는 짧은 조각만 늘어난다 (2026-12-08 측정: 머리말 조각 10만여 개, 평균 98자).
     """
     rest = RIDER_NOTICE_RE.sub("", head)
-    lines = [
-        ln
-        for ln in rest.splitlines()
-        if ln.strip()
-        and not re.match(r"^\s*제\s*\d+\s*관", ln)
-        and not re.search(r"약\s*관\s*$", ln)
-        and not re.match(r"^\s*\d{1,4}\s*$", ln)
-        and not re.match(r"^\s*[\(（][^()（）]{0,30}형[^()（）]{0,30}[\)）]\s*$", ln)
-    ]
+    lines = [ln for ln in rest.splitlines() if ln.strip() and not _is_title_line(ln)]
     return len(_squash("".join(lines))) < BARE_PREAMBLE_CHARS
+
+
+def _is_title_line(ln: str) -> bool:
+    """머리말 속 제목류 줄인지 본다: 관 제목, "…약관", 쪽번호, "(주피형)", 목차 줄, 문장으로 끝나지 않는 상품·특약 이름."""
+    s = ln.strip()
+    return bool(
+        re.match(r"^제\s*\d+\s*관", s)
+        or re.search(r"약\s*관$", s)
+        or re.match(r"^\d{1,4}$", s)
+        or re.match(r"^[\(（][^()（）]{0,30}형[^()（）]{0,30}[\)）]$", s)
+        or re.search(r"[.…·]{3,}\s*\d+$", s)  # 목차 줄 (눈 검수 R24)
+        # 두 줄로 나뉜 특약 이름 (눈 검수 R22·R23): 문장 끝(다.)이 없고 짧으며 상품·특약 낱말이 있다
+        or (
+            len(s) <= 60
+            and not re.search(r"다\.?$", s)
+            and re.search(r"특\s*약|보\s*험|약\s*관", s)
+        )
+    )
 
 
 def _split_law_appendix(sec: Section, body: str, add) -> bool:
@@ -648,7 +687,13 @@ def embedding_text(doc_title: str, version_label: str | None, c: Chunk) -> str:
 
 def _split_flat(text: str, page_starts: list[int]) -> list[Chunk]:
     """TODO(재홍): 무엇을 왜 하는가 한 문장"""
-    parts = [(m.start(), m.group(1).strip()) for m in PART_RE.finditer(text)]
+    parts = [
+        (
+            m.start(),
+            _squash(m.group(1)) if _squash(m.group(1)).startswith("별표") else m.group(1).strip(),
+        )
+        for m in PART_RE.finditer(text)
+    ]
     articles = _flat_articles(text, [at for at, _ in parts])
     if len(articles) < 2:
         return split_sections(text, page_starts)

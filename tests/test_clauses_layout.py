@@ -151,3 +151,18 @@ def test_table_cells_on_one_row_are_joined_with_bars():
 def test_broken_font_document_is_detected():
     assert layout.is_broken_font("보험기갂중 사망핚 경우 읷반사망보험금 " * 10)
     assert not layout.is_broken_font("보험기간 중 사망한 경우 일반사망보험금 " * 10)
+
+
+def test_toc_entry_tail_on_next_line():
+    """목차 별표 줄의 점선·쪽번호가 다음 줄에 있어도 별표 시작으로 보지 않는다 (눈 검수 R24)."""
+    toc = "( 별표 4 ) 적립이율 계산\n(제9조 제2항 관련)……..………..…..…… 121\n"
+    assert clauses._is_toc_entry(toc, 0)
+    assert not clauses._is_toc_entry("( 별표 4 )\n보험금을 지급할 때의 적립이율 계산\n1. 사망\n", 0)
+
+
+def test_section_title_start_is_title_line_not_previous_sentence():
+    """구획 제목 위치는 멈춘 앞 문장이 아니라 제목 줄 시작이다 (눈 검수 R22)."""
+    text = "적용하지 않습니다.\n\n무배당 갑특약\n약관\n제1관 목적\n"
+    title, pos = clauses._section_title(text, text.index("제1관"), 0)
+    assert title and title.startswith("무배당")
+    assert text[pos:].startswith("무배당")

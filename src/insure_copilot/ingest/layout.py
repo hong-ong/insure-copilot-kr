@@ -6,6 +6,7 @@
 - E1 쪽번호·머리글 섞임: 쪽 위·아래 여백(높이 10%)에 있는 줄 중 숫자뿐인 줄과 여러 쪽에서 반복되는 줄을 지운다.
 - E3 겹친 글자 반복: 굵게 보이려고 같은 글자를 같은 자리에 겹쳐 찍은 PDF → 같은 자리 같은 글자는 한 번만.
 - E4 표 행 구조 소실: 같은 높이에 있는 칸들을 한 행으로 모으고, 칸 사이를 " | "로 잇는다.
+  괘선 표가 있는 쪽은 표 칸 상자 단위로 모아 여러 줄짜리 칸이 줄마다 섞이지 않게 한다.
 - E6 원문자 깨짐: "○"와 그 안에 찍힌 숫자 "16" → "⑯".
 - E2 글꼴 매핑 깨짐: 받침이 엉뚱하게 찍힌 문서(발생핚·읷반·보험기갂)를 찾아 낸다.
   받침을 규칙으로 되돌려 보면 "실종→신종"처럼 규칙 밖 글자가 남아서, 고치지 않고 OCR 대기로 돌린다.
@@ -20,6 +21,7 @@ from dataclasses import dataclass
 CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳"
 SPACE_GAP_RATIO = 0.25  # 글자 간격이 글자 크기의 이 비율보다 크면 띄어쓰기 (formats.py와 같은 값)
 CELL_GAP_RATIO = 2.5  # 같은 행의 두 조각 사이가 글자 크기의 이 배수보다 멀면 표의 다른 칸으로 본다
+TABLE_TRIGGER_ROWS = 3  # 칸이 둘 이상인 행이 이만큼 있는 쪽만 괘선 표 찾기를 돌린다 (쪽당 30~50ms라 전부 돌리면 느림)
 MARGIN = 0.1  # 쪽 높이의 위·아래 이 비율 안을 머리글·꼬리글 자리(여백)로 본다
 PAGE_NO_RE = re.compile(
     r"^\s*(?:[-–—(]\s*)?\d{1,4}(?:\s*[-–—)])?\s*$"  # 12 / - 12 - / (12)
@@ -158,13 +160,63 @@ def _row_text(r: list[Seg]) -> str:
 Row = tuple[str, float, float]  # (글, 쪽 높이 대비 위쪽 위치, 아래쪽 위치) — 0이 맨 위, 1이 맨 아래
 
 
+def _inside(s: Seg, box) -> bool:
+    """조각의 가운데가 상자(x0, y0, x1, y1) 안에 있는지 본다."""
+    cx = (s.x0 + s.x1) / 2
+    return box[0] - 1 <= cx <= box[2] + 1 and box[1] - 1 <= s.yc <= box[3] + 1
+
+
+def _table_rows(page, segs: list[Seg]) -> tuple[list[tuple[str, float, float]], set[int]]:
+    """괘선 표를 찾아 표의 행마다 "칸 | 칸 | 칸" 글을 만든다. 표 안에 든 조각 번호도 돌려준다.
+
+    여러 줄짜리 칸이 줄 단위로 섞이지 않도록(2026-12-08 눈 검수 R16·R17) 칸 상자 안의 조각을 모아 칸 하나로 잇는다.
+    칸 글은 PyMuPDF 표 추출 글 대신 이 모듈의 조각(띄어쓰기 복원·겹친 글자 정리)을 쓴다.
+    """
+    try:
+        tables = page.find_tables().tables
+    except Exception:  # 표 찾기가 실패한 쪽은 행 단위 결과를 그대로 쓴다
+        return [], set()
+    out, used = [], set()
+    for tb in tables:
+        if tb.col_count < 2:  # 테두리만 친 안내 상자는 표가 아니다
+            continue
+        for row in tb.rows:
+            cells = []
+            for box in row.cells:
+                if box is None:
+                    continue
+                inside = [i for i, s in enumerate(segs) if i not in used and _inside(s, box)]
+                used.update(inside)
+                text = " ".join(
+                    segs[i].text for i in sorted(inside, key=lambda i: (segs[i].yc, segs[i].x0))
+                )
+                if text.strip():
+                    cells.append(text.strip())
+            if cells:
+                out.append((" | ".join(cells), row.bbox[1], row.bbox[3]))
+    return out, used
+
+
 def page_rows(page) -> list[Row]:
-    """쪽 하나를 행 목록으로 바꾼다. 두 단 편집 쪽은 PDF가 준 순서(단 순서)를 그대로 쓴다."""
+    """쪽 하나를 행 목록으로 바꾼다. 두 단 편집 쪽은 PDF가 준 순서(단 순서)를 그대로 쓴다.
+
+    칸이 둘 이상인 행이 3개 이상이면 괘선 표가 있다고 보고 표는 칸 상자 단위로 다시 짠다(_table_rows).
+    """
     h = page.rect.height or 1
     segs = _segments(page)
     rows = _rows(segs)
     if _is_two_column(rows, page.rect.width):
         return [(s.text, s.y0 / h, s.y1 / h) for s in segs]
+    if sum(len(r) >= 2 for r in rows) >= TABLE_TRIGGER_ROWS:
+        trows, used = _table_rows(page, segs)
+        if trows:
+            rest = [s for i, s in enumerate(segs) if i not in used]
+            items = [
+                (_row_text(r), min(s.y0 for s in r), max(s.y1 for s in r)) for r in _rows(rest)
+            ]
+            items += trows
+            items.sort(key=lambda it: (it[1], it[2]))
+            return [(t, y0 / h, y1 / h) for t, y0, y1 in items]
     return [(_row_text(r), min(s.y0 for s in r) / h, max(s.y1 for s in r) / h) for r in rows]
 
 
@@ -176,6 +228,9 @@ def _norm(line: str) -> str:
 def _protected(rows: list[str], i: int) -> bool:
     """지우면 안 되는 줄인지 본다: 조·관 머리, 또는 바로 아래 5줄 안에 새 구획(제1관·제N조(목적))이 시작."""
     if re.match(r"^\s*제\s*\d+\s*[관조]", rows[i]):
+        return True
+    # 별표·부표·별첨 제목과 부록 제목은 쪽 맨 위에 자주 놓여 머리글처럼 반복되지만 구획 경계다 (눈 검수 R07)
+    if re.match(r"^\s*[\(（<〈＜\[]\s*(별\s*표|부\s*표|별\s*첨|부\s*록|붙\s*임)", rows[i]):
         return True
     below = "\n".join(rows[i + 1 : i + 6])
     return bool(
@@ -221,7 +276,8 @@ def _collapse_repeats(rows: list[str]) -> list[str]:
     out: list[str] = []
     run = 0
     for ln in rows:
-        if out and _norm(ln) == _norm(out[-1]) and ln.strip():
+        # 숫자까지 같은 줄만 반복으로 본다 (_norm은 숫자를 지워서 "31일~60일"과 "61일~90일" 표 행을 같은 줄로 봤다)
+        if out and re.sub(r"\s+", "", ln) == re.sub(r"\s+", "", out[-1]) and ln.strip():
             run += 1
             if run >= 2 or STRUCTURE_RE.match(ln) or len(ln.strip()) >= 8:
                 continue
