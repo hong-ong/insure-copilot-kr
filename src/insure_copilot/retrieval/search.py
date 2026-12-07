@@ -11,9 +11,10 @@ from insure_copilot.config import settings
 from insure_copilot.llm.gateway import embed_query
 
 # 사용자 화면에 출처(출처 칩·인용 번호·참고 조문)로 보여 줄 수 있는 문서 종류.
-# 2026-12-07 재홍 결정: 표시 출처는 약관 원문만. 영업 가이드·FAQ·준법 체크리스트 같은 사내 문서와
-# 회의록은 답을 만들 때 '참고'만 하고, 출처로는 절대 보여 주지 않는다.
-DISPLAY_SOURCE_TYPES = ("terms",)
+# 2026-12-07 재홍 결정: 표시 출처는 공개 원문만 (약관, 법령, 분쟁조정 사례).
+# 영업 가이드·FAQ·준법 체크리스트 같은 사내 문서(internal)와 회의록(meeting)은
+# 답을 만들 때 '참고'만 하고, 출처로는 절대 보여 주지 않는다.
+DISPLAY_SOURCE_TYPES = ("terms", "law", "case")
 
 
 @dataclass
@@ -43,7 +44,7 @@ class Hit:
 
     @property
     def is_displayable(self) -> bool:
-        """이 근거를 사용자에게 출처로 보여 줄 수 있는지 본다 (약관 원문만 출처, 사내 문서는 참고용)."""
+        """이 근거를 사용자에게 출처로 보여 줄 수 있는지 본다 (공개 원문만 출처, 사내 문서는 참고용)."""
         return self.doc_type in DISPLAY_SOURCE_TYPES
 
     @property

@@ -119,9 +119,13 @@ def test_refuse_path_lists_terms_only(monkeypatch):
     assert [h.doc_type for h in out.citations] == ["terms"]
 
 
-def test_orchestrator_drops_non_terms_citations():
-    # 어느 경로에서 사내 문서가 섞여 와도 화면 출처에서는 빠진다 (마지막 관문)
-    assert not internal(1, GUIDE).is_displayable and make_hit(2, "x").is_displayable
+def test_only_public_originals_are_displayable():
+    # 약관·법령·분쟁조정 사례는 출처로 보여 주고, 사내 문서·회의록은 빼낸다 (orchestrator 마지막 관문의 기준)
+    assert make_hit(2, "x").is_displayable
+    for t in ("law", "case"):
+        assert dataclasses.replace(make_hit(3, "x"), doc_type=t).is_displayable
+    for t in ("internal", "meeting"):
+        assert not dataclasses.replace(make_hit(4, "x"), doc_type=t).is_displayable
 
 
 # ───────────── A2: 가입 시점의 판이 없으면 '등록 안 됨' ─────────────

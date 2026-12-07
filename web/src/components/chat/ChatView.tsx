@@ -89,9 +89,9 @@ export function ChatView({ conversationId }: { conversationId?: string }) {
           refused: r.refused,
           meta: r.meta,
           created_at: r.created_at,
-          // 출처는 약관 원문만 보여 준다 (예전에 저장된 대화에 사내 문서 출처가 있어도 화면에서는 뺀다)
+          // 출처는 공개 원문(약관·법령·분쟁조정 사례)만 보여 준다 (예전 대화의 사내 문서 출처도 화면에서는 뺀다)
           citations: (r.citations || [])
-            .filter((c) => !c.documents || c.documents.doc_type === "terms")
+            .filter((c) => !c.documents || ["terms", "law", "case"].includes(c.documents.doc_type))
             .sort((a, b) => a.rank - b.rank)
             .map(
               (c): Citation => ({

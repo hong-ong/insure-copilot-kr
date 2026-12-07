@@ -49,7 +49,7 @@ RAG_PROMPT = """당신은 가온생명 사내 AI 어시스턴트입니다. 설�
 7. <참고> 태그는 사내 참고 자료입니다. 질문의 맥락과 어느 조항을 봐야 하는지 파악하는 데만 쓰세요.
    답의 내용·숫자는 반드시 <근거>에 있는 것만 쓰세요. <참고>에만 있고 <근거>에 없는 내용은 답하지 마세요
    (그것만으로는 답할 수 없으면 insufficient=true). <참고>에는 번호를 붙이지 말고, 참고 자료의 이름이나 존재
-   (영업 가이드·FAQ·회의록 등)를 답에 언급하지 마세요. 사용자에게 보이는 출처는 약관 원문뿐입니다.
+   (영업 가이드·FAQ·회의록 등)를 답에 언급하지 마세요. 사용자에게 보이는 출처는 <근거>(약관·법령 등 공개 원문)뿐입니다.
 
 JSON으로만 답하세요: {{"answer": "...", "citations": ["S1"], "insufficient": false, "calculations": []}}
 """
@@ -83,7 +83,7 @@ INJECTION_TEXT = (
 # 사내 참고 자료에는 관련 내용이 있었지만 약관 원문 근거가 없을 때 (과잉 거절 완화: 막다른 길 대신 갈 곳을 알려 준다)
 # 사내 문서 이름은 출처처럼 보이지 않도록 밝히지 않는다.
 INSUFFICIENT_INTERNAL_TEXT = (
-    "약관 원문에서는 이 질문에 답할 근거를 찾지 못했어요. "
+    "약관·법령 등 공개 원문에서는 이 질문에 답할 근거를 찾지 못했어요. "
     "이 내용은 약관이 아니라 사내 업무 기준(영업·청구·준법 절차)에 있을 수 있어요. "
     "사내 기준은 출처로 안내하지 않으니 담당 부서에 확인해 주세요."
 )
@@ -122,7 +122,7 @@ def approved_only(hits: list[Hit]) -> list[Hit]:
 
 
 def split_sources(hits: list[Hit]) -> tuple[list[Hit], list[Hit]]:
-    """검색 결과를 출처로 보여 줄 약관 원문과, 참고만 할 사내 문서로 나눈다 (사내 문서는 출처로 표시하지 않는다)."""
+    """검색 결과를 출처로 보여 줄 공개 원문(약관·법령·분쟁 사례)과, 참고만 할 사내 문서로 나눈다 (사내 문서는 출처로 표시하지 않는다)."""
     sources = [h for h in hits if h.is_displayable]
     refs = [h for h in hits if not h.is_displayable and not h.is_expired]
     return sources, refs[: max(settings.reference_k, 0)]
@@ -431,7 +431,7 @@ def answer_rag(client: Client, question: str, history: list[dict], as_of: str | 
         if listed:
             answer_text += " " + "".join(f"[S{n}]" for n in listed)
 
-    # 답변 검증 (주장 단위): 문장마다 인용 근거(약관 원문만)에 그 숫자·날짜가 있는지 → (설정 시) LLM 주장 판정
+    # 답변 검증 (주장 단위): 문장마다 인용 근거(공개 원문만)에 그 숫자·날짜가 있는지 → (설정 시) LLM 주장 판정
     check = verify_answer(question, answer_text, sources, use_judge=settings.claim_judge)
     if check.llm:
         result.add(check.llm)
@@ -601,7 +601,7 @@ def _payout_checklist(question: str, hits: list[Hit]) -> tuple[str, list[Hit], L
 def answer_refuse(client: Client, question: str) -> Answer:
     """특정 대상의 지급 판단 요구는 거절하고, 관련 조문(가능하면 지급 요건·면책 체크리스트)만 안내한다."""
     try:
-        # 거절 답에 붙이는 관련 조문도 약관 원문만 (사내 문서는 출처로 보여 주지 않는다)
+        # 거절 답에 붙이는 관련 조문도 공개 원문만 (사내 문서는 출처로 보여 주지 않는다)
         hits = split_sources(approved_only(search(client, question, k=8)))[0][:4]
     except Exception:
         hits = []
