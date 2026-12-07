@@ -19,7 +19,7 @@ class Settings:
 
     # LLM (LiteLLM 모델 문자열)
     default_model: str = os.getenv("DEFAULT_MODEL", "gemini/gemini-flash-lite-latest")
-    fallback_model: str = os.getenv("FALLBACK_MODEL", "gemini/gemini-2.5-flash")
+    fallback_model: str = os.getenv("FALLBACK_MODEL", "gemini/gemini-3.5-flash-lite")
     llm_timeout: float = float(os.getenv("LLM_TIMEOUT", "25"))  # 초. 넘으면 대체 모델로
     embedding_model: str = os.getenv("EMBEDDING_MODEL", "gemini/gemini-embedding-001")
     embedding_dim: int = int(os.getenv("EMBEDDING_DIM", "768"))
