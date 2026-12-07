@@ -1,9 +1,12 @@
-# [임시-AI작성 → 직접 작성으로 교체] 2주차 직접 작성 항목: 관·조·항 번호 정규식과 청크 스키마
+# AI 작성 · 검토 대기 — Ch04 직접 작성 항목(관·조·항 번호 정규식과 청크 스키마)
 #
-# 10 → 1 방식이라 서비스가 돌아가도록 AI가 임시본을 만들었다.
-# 2주차 공부 때 이 파일의 정규식(ARTICLE_RE·PARAGRAPH_RE·CHAPTER_RE·PART_RE)과 Chunk 스키마를
-# 직접 다시 쓰고, 맨 위 표시를 "[직접 작성]"으로 바꾼다.
-# 교체할 때 생각할 것: 제4조의2 같은 가지 조문, 항 번호(①) 없이 바로 본문인 조, 별표 안의 표, 특약마다 다시 1조부터 시작하는 번호.
+# 처음에는 10 → 1 방식의 임시본([임시-AI작성 → 직접 작성으로 교체])이었다.
+# 재홍 결정(2026-12-06 "에이전트가 한 게 곧 내가 한 것", 2026-12-08 "5. 고쳐줘")에 따라
+# 0번 레이크 재파싱 전에 에이전트가 고쳤고, 재홍 검토를 기다린다.
+# 2026-12-08 고친 것: 두 줄에 걸친 조 제목, 가장 긴 조 번호 사슬 고르기(본문 속 법령 인용 줄 거르기),
+# 별표 조각의 위치 번호(별표3), 인용 법령 부록을 법령 조 단위로 나누기, 내용 없는 머리말 조각 빼기,
+# 단일 약관(flat)에서 "제7조(…)제3항에 따라" 같은 참조 줄을 조 시작으로 보지 않기.
+# 생각할 것: 제4조의2 같은 가지 조문, 항 번호(①) 없이 바로 본문인 조, 별표 안의 표, 특약마다 다시 1조부터 시작하는 번호.
 """약관·규정 텍스트를 관·조·항 단위로 나눈다."""
 
 from __future__ import annotations
@@ -78,13 +81,6 @@ SECTION_START_RE = re.compile(
 RIDER_SENTENCE_RE = re.compile(
     r"이\s*특\s*약\s*의\s*약\s*관\s*은\s*(.+?)\s*[을를]\s*(?:각\s*각\s*)?선\s*택\s*하\s*여", re.S
 )
-# 구조 조항: "제N조(제목)" 또는 "제N조의M(제목)" 이 한 줄(제목이 다음 줄로 넘어가도 됨)을 차지
-STRUCT_ARTICLE_RE = re.compile(
-    # 제목 괄호는 ( ) 또는 [ ] — 제목 안에 "(독촉)" 같은 괄호가 한 겹 더 있을 수 있다
-    r"^[ \t\f]*(제\s*(\d+)\s*조(?:\s*의\s*(\d+))?)\s*[\(（\[]"
-    r"((?:[^()（）\[\]]|[\(（][^()（）\n]{0,30}[\)）]){1,120}?)[\)）\]][ \t]*$",
-    re.M,
-)
 # 별표·부표·별첨 제목: "(별표3)", "( 별표3 )", "<부표9-1>" 로 시작하는 짧은 줄
 APPENDIX_RE = re.compile(
     r"^[ \t\f]*[\(（<〈＜\[]\s*((?:별\s*표|부\s*표)\s*(?:\d+(?:\s*[-－]\s*\d+)?)?|별\s*첨)\s*[\)）>〉＞\]][^\n]{0,40}$",
@@ -100,6 +96,11 @@ LAW_APPENDIX_RE = re.compile(
 SUBBLOCK_RE = re.compile(r"^[ \t\f]*\[\s*([^\]\n]{2,30}?)\s*\][ \t]*$", re.M)
 # 별표 제목 줄이 아니라 본문 문장 속 참조("(별표5) …과 같이 계산합니다")인지 가르는 꼬리
 APPENDIX_REF_TAIL_RE = re.compile(r"(다|니다)\.?\s*$|과\s*같이|에\s*따라|에서\s*정한|참\s*조")
+# 조 제목 줄의 앞머리: "제28조 [" / "제4조의2(" — 제목 괄호는 ( ) 또는 [ ]이고, 안에 "(독촉)" 같은 괄호가
+# 한 겹 더 있을 수 있으며, 제목이 다음 줄로 넘어가기도 한다 → 짝 맞추기는 _struct_articles가 한다
+ARTICLE_HEAD_RE = re.compile(r"^[ \t\f]*(제\s*(\d+)\s*조(?:\s*의\s*(\d+))?)\s*[\(（\[]", re.M)
+OPEN_BR, CLOSE_BR = "(（[", ")）]"
+TITLE_WRAP_MAX = 40  # 다음 줄로 넘어간 제목 꼬리의 최대 길이
 TITLE_LOOKBACK = 6  # 제1조(목적) 위로 구획 제목을 찾아볼 줄 수
 TABLE_CHUNK_CHARS = 1000  # 별표 표를 자르는 크기 (조각마다 표 제목을 다시 붙이므로 한도보다 작게)
 MAX_ARTICLE_JUMP = 5  # 삭제된 조 등으로 번호가 건너뛰는 최대 폭
@@ -119,6 +120,79 @@ class Section:
 def _squash(s: str) -> str:
     """TODO(재홍): 무엇을 왜 하는가 한 문장"""
     return re.sub(r"\s+", "", s)
+
+
+@dataclass
+class ArticleMark:
+    """본문에서 찾은 조 제목 줄 하나 (시작 위치·조 번호·제목)."""
+
+    pos: int
+    no: str  # 공백 없는 "제4조의2"
+    num: tuple[int, int]  # 비교용 (4, 2)
+    title: str
+
+    def start(self) -> int:
+        """re.Match와 같은 모양으로 시작 위치를 돌려준다."""
+        return self.pos
+
+
+def _balanced_title(s: str) -> str | None:
+    """여는 괄호 뒤의 글이 괄호 짝이 맞게 닫히고 거기서 줄이 끝나면, 괄호 안 제목을 돌려준다."""
+    depth = 1
+    for i, ch in enumerate(s):
+        if ch in OPEN_BR:
+            depth += 1
+        elif ch in CLOSE_BR:
+            depth -= 1
+            if depth == 0:
+                return s[:i] if not s[i + 1 :].strip() else None
+    return None
+
+
+def _struct_articles(body: str, chain: bool = True) -> list[ArticleMark]:
+    """줄 하나(또는 다음 줄로 넘어간 두 줄)를 차지하는 "제N조(제목)" 줄을 찾는다. chain이면 번호 사슬로 거른다."""
+    found = []
+    for m in ARTICLE_HEAD_RE.finditer(body):
+        eol = body.find("\n", m.end())
+        eol = len(body) if eol < 0 else eol
+        line_rest = body[m.end() : eol]
+        title = _balanced_title(line_rest)
+        if title is None and line_rest.strip():
+            # 제목이 다음 줄로 넘어간 경우: "제28조 [“…”의 부활(효력회" + "복)]"
+            nxt_end = body.find("\n", eol + 1)
+            nxt_end = len(body) if nxt_end < 0 else nxt_end
+            nxt = body[eol + 1 : nxt_end].strip()
+            if nxt and len(nxt) <= TITLE_WRAP_MAX and not re.match(r"제\s*\d+\s*조|[①-⑳]", nxt):
+                title = _balanced_title(line_rest.rstrip() + nxt)
+        if not title or not title.strip() or len(title) > 120:
+            continue
+        num = (int(m.group(2)), int(m.group(3) or 0))
+        found.append(ArticleMark(m.start(), _norm_article(m.group(1)), num, title))
+    return _longest_chain(found) if chain else found
+
+
+def _longest_chain(marks: list) -> list:
+    """조 번호가 앞으로, 조금씩만(MAX_ARTICLE_JUMP 이내) 가는 가장 긴 사슬을 고른다.
+
+    본문·표 안의 법령 인용 줄("제42조(요양기관)")은 번호가 튀므로 사슬에서 빠진다.
+    앞에서부터 욕심내어 고르면 "제22조 → (인용) 제27조"를 먼저 잡아 23~26조를 놓치므로 사슬 전체를 비교한다.
+    """
+    n = len(marks)
+    if n <= 1:
+        return marks
+    best = [1] * n
+    prev = [-1] * n
+    for i in range(n):
+        for j in range(max(0, i - 400), i):  # 아주 긴 문서에서 계산이 너무 길어지지 않게
+            a, b = marks[j].num, marks[i].num
+            if b > a and b[0] <= a[0] + MAX_ARTICLE_JUMP and best[j] + 1 > best[i]:
+                best[i], prev[i] = best[j] + 1, j
+    i = max(range(n), key=lambda k: (best[k], -k))
+    chain = []
+    while i >= 0:
+        chain.append(marks[i])
+        i = prev[i]
+    return chain[::-1]
 
 
 def _is_real_start(text: str, m: re.Match) -> bool:
@@ -327,8 +401,14 @@ def _split_structured(text: str, page_starts: list[int], sections: list[Section]
         if sec.kind == "제외":
             continue
         body = text[sec.start : sec.end]
+        if sec.kind == "부록" and _split_law_appendix(sec, body, add):
+            continue
         if sec.kind in ("앞부분", "별표", "부록"):
             heading = sec.name if sec.kind != "앞부분" else "앞부분(목차·유의사항)"
+            # 별표 조각은 별표 번호("별표3")를 위치 번호로 쓴다 — 출처에 "별표3"으로 인용할 수 있게
+            label = (
+                re.sub(r"#\d+$", "", sec.name.rsplit(":", 1)[-1]) if sec.kind == "별표" else None
+            )
             # 별표 표는 조각마다 표 제목 줄을 다시 붙여, 조각만 검색돼도 무슨 표인지 알 수 있게 한다
             pieces = _split_table(body.strip(), repeat_title=sec.kind == "별표")
             for j, piece in enumerate(pieces):
@@ -336,7 +416,7 @@ def _split_structured(text: str, page_starts: list[int], sections: list[Section]
                     f"{sec.name}#{j + 1}",
                     sec.kind,
                     None,
-                    None,
+                    label,
                     None,
                     None,
                     heading,
@@ -351,15 +431,9 @@ def _split_structured(text: str, page_starts: list[int], sections: list[Section]
             (sec.start + m.start(), f"{_norm_article(m.group(1))} {m.group(2).strip()}".strip())
             for m in CHAPTER_RE.finditer(body)
         ]
-        # 조 번호가 앞으로, 조금씩만 가는 것만 조 제목으로 인정한다.
-        # 본문·표 안의 법령 인용 줄("제42조(요양기관)")은 번호가 크게 뛰므로 거른다.
-        articles, last = [], (0, 0)
-        for m in STRUCT_ARTICLE_RE.finditer(body):
-            num = (int(m.group(2)), int(m.group(3) or 0))
-            # 구획의 첫 조는 번호와 상관없이 받는다 (주피형·종피형 특약은 제21조(목적)처럼 이어서 시작)
-            if not articles or (num > last and num[0] <= last[0] + MAX_ARTICLE_JUMP):
-                articles.append(m)
-                last = num
+        # 조 번호가 앞으로, 조금씩만 가는 가장 긴 사슬만 조 제목으로 인정한다 (_longest_chain).
+        # 구획의 첫 조는 번호와 상관없다 (주피형·종피형 특약은 제21조(목적)처럼 이어서 시작)
+        articles = _struct_articles(body)
         if not articles:
             for j, piece in enumerate(_split_long(body.strip())):
                 add(
@@ -377,7 +451,7 @@ def _split_structured(text: str, page_starts: list[int], sections: list[Section]
                 )
             continue
         head = body[: articles[0].start()].strip()
-        if head:
+        if head and not _is_bare_preamble(head):
             for j, piece in enumerate(_split_long(head)):
                 add(
                     f"{sec.name}|머리" + (f"#{j + 1}" if j else ""),
@@ -400,8 +474,8 @@ def _split_structured(text: str, page_starts: list[int], sections: list[Section]
                 if sec.start + a_start < at < sec.start + a_end:
                     a_end = at - sec.start
             art_body = body[a_start:a_end].strip()
-            article_no = _norm_article(m.group(1))
-            title = re.sub(r"\s+", " ", m.group(4)).strip()
+            article_no = m.no
+            title = re.sub(r"\s+", " ", m.title).strip()
             chapter = _last_before(chapters, sec.start + a_start)
             base = f"{sec.name}|{article_no}"
             # 출처에 어느 주계약·특약의 조항인지 보이도록 화면 제목 앞에 구획 이름을 붙인다
@@ -473,6 +547,94 @@ def _split_table(body: str, repeat_title: bool) -> list[str]:
     return [q for p in pieces for q in _hard_cap(p)]
 
 
+RIDER_NOTICE_RE = re.compile(
+    r"이\s*특\s*약\s*의\s*약\s*관\s*은[\s\S]{1,200}?적\s*용\s*합\s*니\s*다\.?"
+)
+BARE_PREAMBLE_CHARS = (
+    15  # 머리말에서 제목·관 줄·적용 안내문을 빼고 남은 글이 이보다 짧으면 조각을 만들지 않는다
+)
+
+
+def _is_bare_preamble(head: str) -> bool:
+    """구획 머리말이 제목·관 줄·"이 특약의 약관은 …에 적용합니다" 안내문뿐인지 본다.
+
+    그런 머리말은 구획 이름과 관 이름이 이미 임베딩 글 머리에 붙으므로, 따로 조각을 만들면
+    조 번호 없는 짧은 조각만 늘어난다 (2026-12-08 측정: 머리말 조각 10만여 개, 평균 98자).
+    """
+    rest = RIDER_NOTICE_RE.sub("", head)
+    lines = [
+        ln
+        for ln in rest.splitlines()
+        if ln.strip()
+        and not re.match(r"^\s*제\s*\d+\s*관", ln)
+        and not re.search(r"약\s*관\s*$", ln)
+        and not re.match(r"^\s*\d{1,4}\s*$", ln)
+        and not re.match(r"^\s*[\(（][^()（）]{0,30}형[^()（）]{0,30}[\)）]\s*$", ln)
+    ]
+    return len(_squash("".join(lines))) < BARE_PREAMBLE_CHARS
+
+
+def _split_law_appendix(sec: Section, body: str, add) -> bool:
+    """인용 법령 부록을 "법령 이름(제N관) → 제N조" 단위 조각으로 나눈다. 조를 하나도 못 찾으면 False.
+
+    부록의 조 번호는 법령마다 다시 시작하고 발췌라서 크게 건너뛰므로, 본문처럼 번호 사슬로 거르지 않는다.
+    안내문("아래 법령은 약관에서 인용된 법령으로…")만 있는 앞부분은 조각을 만들지 않는다.
+    """
+    laws = [
+        (m.start(), f"{_norm_article(m.group(1))} {m.group(2).strip()}".strip())
+        for m in CHAPTER_RE.finditer(body)
+    ]
+    bounds = [0] + [at for at, _ in laws] + [len(body)]
+    names = [None] + [name for _, name in laws]
+    blocks = [
+        (bounds[i], bounds[i + 1], names[i]) for i in range(len(names)) if bounds[i] < bounds[i + 1]
+    ]
+    marks = [(b0, b1, law, _struct_articles(body[b0:b1], chain=False)) for b0, b1, law in blocks]
+    if not any(arts for *_, arts in marks):
+        return False
+    owner = sec.parent or sec.name
+    for b0, b1, law, arts in marks:
+        law_name = re.sub(r"^제\d+관\s*", "", law) if law else None
+        stops = [a.pos for a in arts] + [b1 - b0]
+        pre = body[b0 : b0 + stops[0]].strip()
+        if law:  # 첫 줄은 법령 이름(제N관) 줄
+            pre = pre.split("\n", 1)[1].strip() if "\n" in pre else ""
+        if len(_squash(pre)) >= BARE_PREAMBLE_CHARS and "인용된법령" not in _squash(pre):
+            for j, piece in enumerate(_split_long(pre)):
+                add(
+                    f"{sec.name}|{law_name or ''}|머리#{j + 1}",
+                    sec.kind,
+                    law,
+                    None,
+                    None,
+                    None,
+                    f"{sec.name} {law_name or ''} 머리말".replace("  ", " "),
+                    sec.start + b0,
+                    sec.start + b0 + stops[0],
+                    piece,
+                    owner,
+                )
+        for i, a in enumerate(arts):
+            art = body[b0 + a.pos : b0 + stops[i + 1]].strip()
+            title = re.sub(r"\s+", " ", a.title).strip()
+            heading = f"{sec.name} {law_name + ' ' if law_name else ''}{a.no}({title})"
+            for j, piece in enumerate(_split_long(art)):
+                add(
+                    f"{sec.name}|{law_name or ''}|{a.no}" + (f"#{j + 1}" if j else ""),
+                    sec.kind,
+                    law,
+                    a.no,
+                    title,
+                    None,
+                    heading,
+                    sec.start + b0 + a.pos,
+                    sec.start + b0 + stops[i + 1],
+                    piece,
+                    owner,
+                )
+    return True
+
+
 def embedding_text(doc_title: str, version_label: str | None, c: Chunk) -> str:
     """TODO(재홍): 무엇을 왜 하는가 한 문장"""
     # 임베딩할 글 앞에 위치 정보를 붙인다: 같은 "제3조"라도 상품·판·특약이 다르면 다른 벡터가 되게
@@ -486,7 +648,8 @@ def embedding_text(doc_title: str, version_label: str | None, c: Chunk) -> str:
 
 def _split_flat(text: str, page_starts: list[int]) -> list[Chunk]:
     """TODO(재홍): 무엇을 왜 하는가 한 문장"""
-    articles = list(ARTICLE_RE.finditer(text))
+    parts = [(m.start(), m.group(1).strip()) for m in PART_RE.finditer(text)]
+    articles = _flat_articles(text, [at for at, _ in parts])
     if len(articles) < 2:
         return split_sections(text, page_starts)
 
@@ -494,7 +657,6 @@ def _split_flat(text: str, page_starts: list[int]) -> list[Chunk]:
         (m.start(), f"{_norm_article(m.group(1))} {m.group(2).strip()}".strip())
         for m in CHAPTER_RE.finditer(text)
     ]
-    parts = [(m.start(), m.group(1).strip()) for m in PART_RE.finditer(text)]
 
     chunks: list[Chunk] = []
     seq = 0
@@ -586,6 +748,36 @@ def _split_flat(text: str, page_starts: list[int]) -> list[Chunk]:
                 )
                 seq += 1
     return chunks
+
+
+# 줄 첫머리의 "제7조(…)" 뒤에 바로 "제3항에 따라"처럼 이어지면 조 제목이 아니라 본문·표 칸의 참조다
+FLAT_REF_TAIL_RE = re.compile(
+    r"[ \t]*(?:제\s*\d+\s*[항호]|에\s|에서|에\s*따|에\s*의|및\s|의\s|과\s|와\s|을\s|를\s)"
+)
+
+
+@dataclass
+class _FlatMark:
+    """단일 약관(flat)에서 찾은 조 제목 후보 (번호 사슬 비교용)."""
+
+    m: re.Match
+    num: tuple[int, int]
+
+
+def _flat_articles(text: str, part_starts: list[int]) -> list[re.Match]:
+    """단일 약관에서 조 제목 줄을 고른다: 참조 줄을 빼고, 특약·별표 구간마다 가장 긴 번호 사슬만 남긴다."""
+    cands = []
+    for m in ARTICLE_RE.finditer(text):
+        if FLAT_REF_TAIL_RE.match(text, m.end()):
+            continue
+        nums = re.findall(r"\d+", m.group(1))
+        cands.append(_FlatMark(m, (int(nums[0]), int(nums[1]) if len(nums) > 1 else 0)))
+    bounds = sorted({0, *part_starts, len(text) + 1})
+    out: list[re.Match] = []
+    for lo, hi in zip(bounds, bounds[1:], strict=False):
+        group = [c for c in cands if lo <= c.m.start() < hi]
+        out.extend(c.m for c in _longest_chain(group))
+    return out
 
 
 def split_sections(text: str, page_starts: list[int]) -> list[Chunk]:

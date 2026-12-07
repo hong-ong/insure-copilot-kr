@@ -116,7 +116,7 @@ def lake_embedding_text(product: str, chunk) -> str:
 def parse_file(file: str, product: str) -> dict:
     """PDF 한 판을 서비스와 같은 파서·마스킹·조항 분할로 처리해 조각 목록과 품질 점수를 돌려준다(DB는 건드리지 않음)."""
     from insure_copilot.config import settings
-    from insure_copilot.ingest import clauses, formats, masking, quality
+    from insure_copilot.ingest import clauses, formats, layout, masking, quality
 
     data = (KYOBO / "terms" / file).read_bytes()
     extracted = formats.extract(file, data)
@@ -133,10 +133,18 @@ def parse_file(file: str, product: str) -> dict:
             "error": f"한글 인식률 {report.score:.1%} (반려 기준 미만) — 깨진 예: "
             + ", ".join(report.broken_samples[:5]),
         }
+    # 2026-12-08 재파싱: PDF는 행 복원·머리글/쪽번호 제거·겹친 글자 정리를 거친 쪽 글을 쓴다 (ingest/layout.py)
+    raw_pages = layout.pdf_pages(data) if file.lower().endswith(".pdf") else extracted.pages
+    if layout.is_broken_font("".join(raw_pages)):
+        return {
+            "file": file,
+            "status": "needs_ocr",
+            "score": report.score,
+            "chunks": [],
+            "error": "글꼴 매핑 깨짐(발생핚·읷반처럼 받침이 틀림) — 한글 인식률 검사는 통과하지만 OCR 대기",
+        }
     # 약관은 질병코드·건강정보 마스킹을 끈다 (서비스 업로드와 같은 규칙)
-    pages = [
-        masking.mask(p, disease_codes=False, person_health=False).text for p in extracted.pages
-    ]
+    pages = [masking.mask(p, disease_codes=False, person_health=False).text for p in raw_pages]
     text = PAGE_BREAK.join(pages)
     page_starts, pos = [], 0
     for p in pages:

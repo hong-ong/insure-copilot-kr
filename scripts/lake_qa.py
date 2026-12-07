@@ -53,13 +53,131 @@ def is_scattered_table(text: str) -> bool:
     return len(lines) >= 10 and sum(len(ln.strip()) <= 12 for ln in lines) / len(lines) >= 0.7
 
 
+BROKEN_RE = re.compile(r"[핚늒읷갂슺곾벿맊짂닧젓잒졲젂]")
+REPEAT3_RE = re.compile(r"^(.+)\n\1\n\1$", re.M)
+CIRCLE_BROKEN_RE = re.compile(r"(^|\n)\s*○\s*\n?\s*\d{1,2}\s")
+SECTION_TAIL_RE = re.compile(r"(특\s*약|약\s*관)\s*(\([^)]*\))?\s*$")
+DEFECTS = {
+    "E1": "쪽번호 줄 섞임",
+    "E2": "글꼴 매핑 깨짐",
+    "E3": "같은 줄 3번 반복",
+    "E4": "표 칸이 한 줄씩 흩어짐",
+    "E5a": "내용 없는 짧은 조각(20자 미만)",
+    "E5b": "조 조각이 조 제목으로 시작하지 않음",
+    "E5c": "조 조각 끝에 다음 구획 제목",
+    "E6": "원문자 깨짐(○ + 숫자)",
+}
+
+
+def chunk_defects(text: str, page: int | None, article_no: str | None, chunk_key: str) -> list[str]:
+    """조각 하나의 자동 검출 오류 유형 목록 (2026-12-08 통과율 정의: 이 목록이 비면 무결함)."""
+    out = []
+    lines = [ln.strip() for ln in text.splitlines()]
+    if page and any(
+        PAGE_NO_RE.match(ln) and abs(int(re.sub(r"\D", "", ln) or -99) - page) <= 2
+        for ln in lines
+        if ln
+    ):
+        out.append("E1")
+    if len(BROKEN_RE.findall(text)) >= 3:
+        out.append("E2")
+    if REPEAT3_RE.search("\n".join(ln for ln in lines if ln)):
+        out.append("E3")
+    if is_scattered_table(text):
+        out.append("E4")
+    if len(re.sub(r"\s+", "", text)) < 20:
+        out.append("E5a")
+    is_article = bool(
+        article_no and article_no.startswith("제") and "#" not in chunk_key.rsplit("|", 1)[-1]
+    )
+    if is_article and not re.sub(r"\s+", "", text).startswith(article_no):
+        out.append("E5b")
+    tail = next((ln for ln in reversed(lines) if ln), "")
+    if is_article and SECTION_TAIL_RE.search(tail) and not re.search(r"다\.?$", tail):
+        out.append("E5c")
+    if CIRCLE_BROKEN_RE.search(text):
+        out.append("E6")
+    return out
+
+
+def measure(a) -> None:
+    """통과율을 잰다: 무작위 파일 표본의 조각마다 자동 검출 오류를 세고, 무결함·조 번호 비율을 낸다.
+
+    --live N 이면 DB의 기존 조각(이전 파서)과, 같은 파일을 지금 코드로 다시 파싱한 조각을 나란히 잰다(DB 안 바꿈).
+    """
+    import json
+
+    from lake_batch import parse_file
+
+    rnd = random.Random(a.seed)
+    with connect() as con:
+        files = con.execute(
+            "select file, coalesce(product, file) from lake.files where status in ('parsed','embedded')"
+            " and file not like '%%변경대비%%' order by file"
+        ).fetchall()
+        picked = rnd.sample(files, min(a.files, len(files)))
+        result = {}
+        for label in ["db"] + (["live"] if a.live else []):
+            stats, n_files = Counter(), 0
+            examples: dict[str, list] = {}
+            for f, product in picked:
+                if label == "db":
+                    rows = con.execute(
+                        "select chunk_key, article_no, page, text from lake.chunks where file=%s",
+                        (f,),
+                    ).fetchall()
+                else:
+                    res = parse_file(f, product)
+                    stats["file_" + res["status"]] += 1
+                    rows = [
+                        (c["chunk_key"], c["article_no"], c["page"], c["text"])
+                        for c in res["chunks"]
+                    ]
+                rows = rnd.sample(rows, min(a.per_file, len(rows)))
+                n_files += 1
+                for key, art, page, text in rows:
+                    d = chunk_defects(text, page, art, key)
+                    stats["chunks"] += 1
+                    stats["clean"] += not d
+                    stats["has_article"] += bool(art)
+                    stats["has_jo"] += bool(art and art.startswith("제"))
+                    for code in d:
+                        stats[code] += 1
+                        examples.setdefault(code, []).append((f, key, page, text[:600]))
+            c = stats["chunks"] or 1
+            result[label] = {
+                "files": n_files,
+                "chunks": stats["chunks"],
+                "무결함": f"{stats['clean'] / c:.2%}",
+                "위치 번호(조·별표·인용법령 조)": f"{stats['has_article'] / c:.2%}",
+                "제N조만": f"{stats['has_jo'] / c:.2%}",
+                **{f"{k} {v}": f"{stats[k]} ({stats[k] / c:.2%})" for k, v in DEFECTS.items()},
+                **{k: v for k, v in stats.items() if k.startswith("file_")},
+            }
+            with open(LAKE / f"qa_measure_{label}_examples.txt", "w", encoding="utf-8") as fh:
+                for code, items in examples.items():
+                    for f, key, page, text in rnd.sample(items, min(5, len(items))):
+                        fh.write(f"### {code} {f} · {key} · p{page}\n{text}\n\n")
+    out = LAKE / ("qa_measure_live.json" if a.live else "qa_measure.json")
+    out.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(json.dumps(result, ensure_ascii=False, indent=1))
+
+
 def main() -> None:
     """표본 파일로 머리글 섞임·쪽번호 섞임·표 흩어짐 비율을 재고, 눈 검수용 표본을 파일로 쓴다."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--files", type=int, default=200)
     ap.add_argument("--samples", type=int, default=8, help="유형마다 눈 검수 표본 수")
     ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--measure", action="store_true", help="통과율 측정 (무결함·조 번호 비율)")
+    ap.add_argument(
+        "--live", action="store_true", help="측정 때 지금 코드로 다시 파싱한 결과도 잰다"
+    )
+    ap.add_argument("--per-file", type=int, default=50, help="측정 때 파일마다 뽑을 조각 수")
     a = ap.parse_args()
+    if a.measure:
+        measure(a)
+        return
     rnd = random.Random(a.seed)
 
     with connect() as con:
