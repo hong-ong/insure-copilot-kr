@@ -97,6 +97,10 @@ def upload(file_name: str, row: dict) -> str:
     sb.table("documents").update({"storage_path": path}).eq("id", doc["id"]).execute()
     outcome = pipeline.process_upload(doc["id"], file_name, data, row["doc_type"])
     print(f"  {file_name}: 인식률 {outcome.score:.1%} → {outcome.verdict}")
+    if outcome.verdict == "approved":
+        # 업로드 문서는 법무 검토 대기(pending_legal)로 멈춘다. 시드 데이터는 법무 승인을 시스템이 대신 기록한다
+        pipeline.publish_document(doc["id"])
+        print("    법무 승인(시드) → 검색 반영")
     return doc["id"]
 
 

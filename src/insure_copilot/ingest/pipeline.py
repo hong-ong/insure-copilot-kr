@@ -1,17 +1,25 @@
-"""업로드 파일 → 파싱 → 품질 판정(자동 승인) → 마스킹 → 조항 청킹 → 임베딩 → 검색 반영.
+"""업로드 파일 → 파싱 → 품질 판정 → 마스킹 → 조항 청킹 → 임베딩 → **법무 승인** → 검색 반영.
 
-판정 기준 (구성안 §5 F2)
-    한글 인식률 ≥ 90%  → 자동 승인(active)
-    70% ~ 90%         → 보류(held): 업로더가 미리보기를 보고 "그래도 등록" 또는 취소
-    < 70%             → 반려(rejected)
+상태 흐름 (2026-12 변경: 품질 판정과 법무 승인을 분리. 3사 리뷰 B2)
+    parsing ─ 인식률 ≥ 90% ─────────────→ pending_legal (청킹·임베딩 완료, 검색에는 안 나옴)
+            ─ 70% ~ 90% → held ─ 업로더 "그래도 등록" ─┘
+            ─ < 70% → rejected
+    pending_legal ─ 법무팀 승인 → active (검색 반영, 이전 판은 expired)
+                  ─ 법무팀 반려 → rejected
+
+예전에는 인식률 하나로 자동 승인(active)해서, 신구대비표가 '법무팀 검토 대기'인 약관이 이미 답변에 쓰였다.
+인식률은 "글자를 제대로 읽었나"이고 법무 승인은 "이 내용을 안내해도 되나"라서 서로 대신할 수 없다.
+검색 함수(match_chunks)는 status가 active·expired인 문서만 보므로 pending_legal 문서의 조각은 나오지 않는다.
+회의록은 작성자가 내용을 확정하는 별도 흐름이라 activate_document()로 바로 반영한다 (회의록 기능은 추후 제거 예정).
 """
 
 from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 
+from insure_copilot.agent.policy import count_suspicious_lines
 from insure_copilot.config import settings
 from insure_copilot.ingest import clauses, formats, masking, ocr, quality
 from insure_copilot.ingest.diff import build_diffs
@@ -36,7 +44,7 @@ class ParseOutcome:
 
 
 def parse_file(file_name: str, data: bytes) -> ParseOutcome:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """파일에서 글자를 뽑고 한글 인식률로 승인·보류·반려를 판정한다 (깨진 문서가 검색에 섞이지 않게)."""
     if len(data) > settings.max_upload_bytes:
         return ParseOutcome("unknown", 0.0, "rejected", [], issues=["파일이 10MB를 넘습니다."])
     try:
@@ -85,11 +93,17 @@ def parse_file(file_name: str, data: bytes) -> ParseOutcome:
 
     if report.total_words == 0 and not outcome.ocr_used:
         outcome.issues.append("한글 본문을 찾지 못했습니다.")
+    suspicious = count_suspicious_lines("\n".join(outcome.pages))
+    if suspicious:
+        outcome.issues.append(
+            f"문서 속 지시문으로 보이는 문장 {suspicious}줄 (예: '이전 지시 무시', '~라고 답하라'). "
+            "답변 생성 때는 데이터로만 취급하지만, 법무 검토 때 원문을 확인하세요."
+        )
     return outcome
 
 
 def process_upload(document_id: str, file_name: str, data: bytes, doc_type: str) -> ParseOutcome:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """업로드 파일을 파싱·판정·마스킹하고, 승인된 문서는 임베딩까지 해 법무 검토 대기로 올린다."""
     started = time.perf_counter()
     sb = db.service()
     outcome = parse_file(file_name, data)
@@ -110,7 +124,7 @@ def process_upload(document_id: str, file_name: str, data: bytes, doc_type: str)
 
     n_chunks = 0
     if outcome.verdict == "approved":
-        n_chunks = activate_document(document_id)
+        n_chunks = submit_for_legal_review(document_id)
 
     sb.table("parse_jobs").insert(
         {
@@ -131,8 +145,8 @@ def process_upload(document_id: str, file_name: str, data: bytes, doc_type: str)
     return outcome
 
 
-def activate_document(document_id: str) -> int:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+def index_document(document_id: str) -> int:
+    """문서를 조항 단위로 나누고 임베딩해 chunks에 저장한다 (검색 반영 여부는 문서 상태가 정한다)."""
     sb = db.service()
     doc = sb.table("documents").select("*").eq("id", document_id).single().execute().data
     pages = (doc["markdown"] or "").split(PAGE_BREAK)
@@ -156,23 +170,60 @@ def activate_document(document_id: str) -> int:
         rows.append(row)
     for i in range(0, len(rows), 100):
         sb.table("chunks").insert(rows[i : i + 100]).execute()
+    return len(chunks)
 
+
+def submit_for_legal_review(document_id: str) -> int:
+    """임베딩까지 마친 문서를 법무 검토 대기(pending_legal)로 두고, 개정안이면 신구대비표를 미리 만든다."""
+    n = index_document(document_id)
+    sb = db.service()
+    doc = sb.table("documents").select("*").eq("id", document_id).single().execute().data
+    previous = _previous_active_version(doc)
+    if previous:
+        # 법무팀이 승인 전에 무엇이 바뀌는지 볼 수 있도록 신구대비표를 승인 전에 만든다
+        build_diffs(previous["id"], document_id, doc["version_group_id"])
+    sb.table("documents").update({"status": "pending_legal"}).eq("id", document_id).execute()
+    return n
+
+
+def publish_document(document_id: str, reviewer_id: str | None = None) -> dict:
+    """법무 승인된 문서를 검색에 반영(active)하고, 같은 문서의 이전 판을 구버전(expired)으로 돌린다."""
+    sb = db.service()
+    doc = sb.table("documents").select("*").eq("id", document_id).single().execute().data
     previous = _previous_active_version(doc)
     effective_from = doc.get("effective_from") or date.today().isoformat()
-    sb.table("documents").update({"status": "active", "effective_from": effective_from}).eq(
-        "id", document_id
-    ).execute()
+    update = {"status": "active", "effective_from": effective_from}
+    if reviewer_id is not None or doc["doc_type"] != "meeting":
+        update["legal_reviewed_at"] = datetime.now(UTC).isoformat()
+        update["legal_reviewed_by"] = reviewer_id
+    sb.table("documents").update(update).eq("id", document_id).execute()
     if previous:
         end = (date.fromisoformat(effective_from) - timedelta(days=1)).isoformat()
         sb.table("documents").update({"status": "expired", "effective_to": end}).eq(
             "id", previous["id"]
         ).execute()
-        build_diffs(previous["id"], document_id, doc["version_group_id"])
-    return len(chunks)
+        has_diff = (
+            sb.table("document_diffs")
+            .select("id")
+            .eq("new_document_id", document_id)
+            .limit(1)
+            .execute()
+            .data
+        )
+        if not has_diff:
+            build_diffs(previous["id"], document_id, doc["version_group_id"])
+    return {**doc, **update}
+
+
+def activate_document(document_id: str) -> int:
+    """작성자가 확정한 회의록처럼 법무 승인이 필요 없는 문서를 임베딩 후 바로 검색에 반영한다."""
+    n = index_document(document_id)
+    publish_document(document_id)
+    return n
 
 
 def _previous_active_version(doc: dict) -> dict | None:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """같은 문서 묶음에서 지금 검색에 반영된(active) 다른 판을 찾는다 (새 판 반영 시 구버전으로 돌리려고)."""
     rows = (
         db.service()
         .table("documents")

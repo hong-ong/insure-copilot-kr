@@ -238,7 +238,7 @@ export function ChatView({ conversationId }: { conversationId?: string }) {
             </button>
           </div>
           <p className="mt-1.5 text-center text-[11px] text-muted">
-            AI가 생성한 답변으로 부정확할 수 있습니다. 고객 안내 전 출처 원문을 확인하세요. 개인정보·건강정보는 자동으로 가려집니다.
+            AI가 생성한 답변으로 부정확할 수 있습니다. 고객 안내 전 출처 원문을 확인하세요. 주민번호·연락처·계좌번호, 호칭과 함께 쓴 이름(예: 김민수 고객), 그 사람의 병명은 가려서 저장합니다. 이름만 단독으로 쓰면 못 가릴 수 있으니 고객 실명은 넣지 마세요.
           </p>
         </div>
       </div>

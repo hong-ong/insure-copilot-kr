@@ -16,7 +16,7 @@ export interface ParseJob {
 }
 
 const VERDICT = {
-  approved: { label: "자동 승인", desc: "한글 인식률 90% 이상 → 검색에 반영했어요.", icon: CheckCircle2, cls: "text-success bg-accent-soft" },
+  approved: { label: "품질 통과", desc: "한글 인식률 90% 이상 → 조항 분할·임베딩 완료. 법무팀 승인 후 검색에 반영돼요.", icon: CheckCircle2, cls: "text-success bg-accent-soft" },
   held: { label: "보류", desc: "인식률 70~90% → 미리보기를 확인하고 등록할지 정해 주세요.", icon: CircleAlert, cls: "text-warning bg-warning-soft" },
   rejected: { label: "반려", desc: "인식률 70% 미만이거나 열 수 없는 파일이에요.", icon: CircleX, cls: "text-danger bg-danger-soft" },
 } as const;

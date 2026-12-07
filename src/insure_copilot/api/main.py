@@ -279,7 +279,8 @@ def force_activate(
     if doc["status"] != "held":
         raise HTTPException(400, "보류 상태 문서만 '그래도 등록'할 수 있어요.")
     db.service().table("documents").update({"status": "parsing"}).eq("id", document_id).execute()
-    background.add_task(pipeline.activate_document, document_id)
+    # '그래도 등록'도 바로 검색에 반영하지 않고 법무 검토 대기로 보낸다
+    background.add_task(pipeline.submit_for_legal_review, document_id)
     return {"status": "parsing"}
 
 
@@ -287,8 +288,8 @@ def force_activate(
 def cancel_document(document_id: str, ctx: UserContext = Depends(require_member)) -> dict:
     """TODO(재홍): 무엇을 왜 하는가 한 문장"""
     doc = _own_document(ctx, document_id)
-    if doc["status"] not in ("held", "rejected"):
-        raise HTTPException(400, "보류·반려된 문서만 취소할 수 있어요.")
+    if doc["status"] not in ("held", "rejected", "pending_legal"):
+        raise HTTPException(400, "보류·반려·법무 검토 대기 문서만 취소할 수 있어요.")
     sb = db.service()
     if doc.get("storage_path"):
         sb.storage.from_("documents").remove([doc["storage_path"]])
@@ -319,12 +320,36 @@ def download_url(document_id: str, ctx: UserContext = Depends(current_user)) -> 
 def legal_review(
     document_id: str, ctx: UserContext = Depends(require_role_write("legal", "ax_admin"))
 ) -> dict:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """법무팀이 문서를 승인한다: 검토 대기 문서는 이때 처음 검색에 반영된다 (품질 판정과 법무 승인을 분리)."""
+    rows = db.service().table("documents").select("id, status").eq("id", document_id).execute().data
+    if not rows:
+        raise HTTPException(404, "문서를 찾지 못했어요.")
+    if rows[0]["status"] == "pending_legal":
+        doc = pipeline.publish_document(document_id, reviewer_id=ctx.user_id)
+        return {"legal_reviewed_at": doc["legal_reviewed_at"], "status": "active"}
+    if rows[0]["status"] in ("parsing", "held", "rejected"):
+        raise HTTPException(400, "파싱·품질 판정을 통과한 문서만 승인할 수 있어요.")
     now = datetime.now(UTC).isoformat()
     db.service().table("documents").update(
         {"legal_reviewed_at": now, "legal_reviewed_by": ctx.user_id}
     ).eq("id", document_id).execute()
-    return {"legal_reviewed_at": now}
+    return {"legal_reviewed_at": now, "status": rows[0]["status"]}
+
+
+@app.post("/documents/{document_id}/legal-reject")
+def legal_reject(
+    document_id: str, ctx: UserContext = Depends(require_role_write("legal", "ax_admin"))
+) -> dict:
+    """법무팀이 검토 대기 문서를 반려한다: 검색에 한 번도 반영되지 않은 채 조각을 지운다."""
+    sb = db.service()
+    rows = sb.table("documents").select("id, status").eq("id", document_id).execute().data
+    if not rows:
+        raise HTTPException(404, "문서를 찾지 못했어요.")
+    if rows[0]["status"] != "pending_legal":
+        raise HTTPException(400, "법무 검토 대기 문서만 반려할 수 있어요.")
+    sb.table("chunks").delete().eq("document_id", document_id).execute()
+    sb.table("documents").update({"status": "rejected"}).eq("id", document_id).execute()
+    return {"status": "rejected"}
 
 
 def _impacted(document_id: str) -> tuple[list[dict], list[dict]]:

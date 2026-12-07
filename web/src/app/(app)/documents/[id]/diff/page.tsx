@@ -25,6 +25,7 @@ interface DocInfo {
   version_label: string | null;
   effective_from: string | null;
   legal_reviewed_at: string | null;
+  status?: string;
 }
 
 const TYPE_STYLE = {
@@ -51,7 +52,7 @@ export default function DiffPage({ params }: { params: Promise<{ id: string }> }
     (async () => {
       const { data: nd } = await supabase
         .from("documents")
-        .select("id, title, version_label, effective_from, legal_reviewed_at")
+        .select("id, title, version_label, effective_from, legal_reviewed_at, status")
         .eq("id", id)
         .maybeSingle();
       setNewDoc(nd as DocInfo);
@@ -77,8 +78,20 @@ export default function DiffPage({ params }: { params: Promise<{ id: string }> }
   async function markReviewed() {
     setReviewing(true);
     try {
-      const r = await api<{ legal_reviewed_at: string }>(`/documents/${id}/legal-review`, { method: "POST" });
-      setNewDoc((d) => (d ? { ...d, legal_reviewed_at: r.legal_reviewed_at } : d));
+      const r = await api<{ legal_reviewed_at: string; status: string }>(`/documents/${id}/legal-review`, { method: "POST" });
+      setNewDoc((d) => (d ? { ...d, legal_reviewed_at: r.legal_reviewed_at, status: r.status } : d));
+    } catch (e) {
+      alert(e instanceof Error ? e.message : "실패");
+    } finally {
+      setReviewing(false);
+    }
+  }
+
+  async function reject() {
+    setReviewing(true);
+    try {
+      const r = await api<{ status: string }>(`/documents/${id}/legal-reject`, { method: "POST" });
+      setNewDoc((d) => (d ? { ...d, status: r.status } : d));
     } catch (e) {
       alert(e instanceof Error ? e.message : "실패");
     } finally {
@@ -87,6 +100,7 @@ export default function DiffPage({ params }: { params: Promise<{ id: string }> }
   }
 
   const isHq = profile?.role === "legal" || profile?.role === "ax_admin";
+  const pending = newDoc?.status === "pending_legal";
 
   return (
     <div className="scrollbar-thin h-full overflow-y-auto">
@@ -113,17 +127,31 @@ export default function DiffPage({ params }: { params: Promise<{ id: string }> }
             <span className="inline-flex items-center gap-1 rounded-full bg-accent-soft px-2.5 py-1 text-xs font-semibold text-success">
               <CheckCircle2 className="h-3.5 w-3.5" /> 법무팀 검토 완료 · {new Date(newDoc.legal_reviewed_at).toLocaleDateString("ko-KR")}
             </span>
+          ) : newDoc?.status === "rejected" ? (
+            <span className="rounded-full bg-danger-soft px-2.5 py-1 text-xs font-semibold text-danger">법무팀 반려 · 검색 미반영</span>
           ) : (
-            <span className="rounded-full bg-warning-soft px-2.5 py-1 text-xs font-semibold text-warning">법무팀 검토 대기</span>
+            <span className="rounded-full bg-warning-soft px-2.5 py-1 text-xs font-semibold text-warning">
+              법무팀 검토 대기{pending ? " · 승인 전까지 답변 근거로 쓰지 않음" : ""}
+            </span>
           )}
-          {isHq && !newDoc?.legal_reviewed_at && (
+          {isHq && !newDoc?.legal_reviewed_at && newDoc?.status !== "rejected" && (
             <button
               onClick={markReviewed}
               disabled={reviewing || profile?.is_demo}
               title={profile?.is_demo ? "데모 계정은 읽기 전용이에요" : undefined}
               className="rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40"
             >
-              검토 완료 표시
+              {pending ? "법무 승인 → 검색 반영" : "검토 완료 표시"}
+            </button>
+          )}
+          {isHq && pending && (
+            <button
+              onClick={reject}
+              disabled={reviewing || profile?.is_demo}
+              title={profile?.is_demo ? "데모 계정은 읽기 전용이에요" : undefined}
+              className="rounded-lg px-3 py-1.5 text-xs font-semibold text-danger hover:bg-danger-soft disabled:opacity-40"
+            >
+              반려
             </button>
           )}
           {isHq && (

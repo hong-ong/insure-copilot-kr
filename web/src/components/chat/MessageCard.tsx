@@ -70,6 +70,11 @@ export function MessageCard({ m, initialRating }: { m: ChatMessage; initialRatin
     new Set(cites.filter((c) => !c.is_expired && c.version_label?.endsWith("판")).map((c) => c.version_label)),
   );
   const hasExpired = cites.some((c) => c.is_expired);
+  // 주장 단위 인용 검증 결과 (답 문장마다 인용 조항에 그 숫자·조건이 있는지 대조한 결과)
+  const verification = meta.verification as
+    | { passed?: boolean; faithfulness?: number | null; claims?: { status: string }[] }
+    | undefined;
+  const checkedClaims = verification?.claims?.filter((c) => c.status !== "no_fact").length ?? 0;
 
   async function rate(value: 1 | -1, extra?: { reasons: string[]; comment: string }) {
     if (!profile) return;
@@ -135,6 +140,14 @@ export function MessageCard({ m, initialRating }: { m: ChatMessage; initialRatin
           </span>
         ))}
         {hasExpired && <span className="rounded-full bg-warning-soft px-2 py-0.5 text-warning">구버전 비교 포함</span>}
+        {verification?.passed && checkedClaims > 0 && (
+          <span
+            className="inline-flex items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 text-success"
+            title="답의 문장마다 인용한 조항에 그 숫자·조건이 있는지 대조했어요"
+          >
+            <Check className="h-3 w-3" /> 근거 대조 {checkedClaims}문장 통과
+          </span>
+        )}
         <span className="inline-flex items-center gap-1 rounded-full bg-surface px-2 py-0.5 text-muted">
           <Sparkles className="h-3 w-3" /> AI 생성
         </span>

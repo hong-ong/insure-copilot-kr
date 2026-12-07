@@ -19,7 +19,7 @@ class Settings:
 
     # LLM (LiteLLM 모델 문자열)
     default_model: str = os.getenv("DEFAULT_MODEL", "gemini/gemini-flash-lite-latest")
-    fallback_model: str = os.getenv("FALLBACK_MODEL", "gemini/gemini-2.5-flash")
+    fallback_model: str = os.getenv("FALLBACK_MODEL", "gemini/gemini-3.5-flash-lite")
     llm_timeout: float = float(os.getenv("LLM_TIMEOUT", "25"))  # 초. 넘으면 대체 모델로
     embedding_model: str = os.getenv("EMBEDDING_MODEL", "gemini/gemini-embedding-001")
     embedding_dim: int = int(os.getenv("EMBEDDING_DIM", "768"))
@@ -42,6 +42,10 @@ class Settings:
     ocr_max_pages: int = int(os.getenv("OCR_MAX_PAGES", "30"))
     demo_daily_limit: int = int(os.getenv("DEMO_DAILY_LIMIT", "10"))
     top_k: int = int(os.getenv("TOP_K", "6"))
+    # 답변 검증 2층(LLM 주장 판정). off면 1층(숫자·인용 규칙)만 돈다. 질문당 LLM 호출 1회 추가
+    claim_judge: bool = os.getenv("CLAIM_JUDGE", "on").lower() in ("1", "on", "true")
+    # 지급 판단 거절 시 지급 요건·면책 사유 체크리스트를 조항 출처와 함께 붙일지 (거절 경로 LLM 호출 1회 추가)
+    refuse_checklist: bool = os.getenv("REFUSE_CHECKLIST", "on").lower() in ("1", "on", "true")
     cors_origins: list[str] = field(
         default_factory=lambda: _split(os.getenv("CORS_ORIGINS", "http://localhost:3000"))
     )
