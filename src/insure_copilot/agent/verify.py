@@ -61,6 +61,8 @@ _IGNORE = [
 _DATE = re.compile(
     r"((?:19|20)\d{2})\s*(?:[.\-/]\s*|년\s*)(\d{1,2})(?:\s*(?:[.\-/]\s*|월\s*)(\d{1,2})일?)?월?"
 )
+# "26년 5월"처럼 두 자리 연도 (질문에 자주 나온다) → 2026-05
+_SHORT_DATE = re.compile(r"(?<![\d.])(\d{2})\s*년\s*(\d{1,2})\s*월")
 _YEAR = re.compile(r"(?<!\d)((?:19|20)\d{2})\s*년")
 _FRACTION = re.compile(r"100\s*분\s*의\s*(\d+(?:\.\d+)?)")
 # 연도 없는 "4월 1일"·"4월" — 숫자 대조에서 뺀다 (판·적용일은 연도가 붙은 날짜로 따로 본다)
@@ -81,12 +83,14 @@ def dates(text: str) -> set[str]:
     """글 속 날짜를 'YYYY-MM' 꼴로 모은다 (판·적용 시점 비교용)."""
     out = {f"{y}-{int(m):02d}" for y, m, _ in _DATE.findall(text) if 1 <= int(m) <= 12}
     out |= {y for y in _YEAR.findall(text)}
+    out |= {f"20{y}-{int(m):02d}" for y, m in _SHORT_DATE.findall(text) if 1 <= int(m) <= 12}
+    out |= {f"20{y}" for y, _ in _SHORT_DATE.findall(text)}
     return out
 
 
 def numbers(text: str) -> list[Token]:
     """글 속 숫자를 (종류, 값)으로 뽑는다 (금액은 원 단위로 환산해서 '300만원'과 '3,000,000원'을 같게 본다)."""
-    text = _MONTH_DAY.sub(" ", _DATE.sub(" ", _YEAR.sub(" ", _prep(text))))
+    text = _MONTH_DAY.sub(" ", _DATE.sub(" ", _YEAR.sub(" ", _SHORT_DATE.sub(" ", _prep(text)))))
     out: list[Token] = []
     for raw, unit in _NUM.findall(text):
         value = float(raw.replace(",", ""))
@@ -211,6 +215,25 @@ def _source(h: Hit) -> str:
     return f"{h.label} {h.effective_from or ''} {h.effective_to or ''}\n{body}"
 
 
+# 규칙이 붙이라고 한 안내 문구 (약관 내용 주장이 아니므로 LLM 판정에서 뺀다)
+# 실측 2026-12-07: "일반 기준 계산 예시이며 실제 지급액은 심사로 확정됩니다"가 근거에 없다고 판정돼 답이 막힘
+_BOILERPLATE = re.compile(
+    r"일반 기준에 따른 계산 예시|실제 지급액은 심사로 확정|판단할 수 없|판단하지 않|일반 기준만 안내|"
+    r"가입 당시 약관\(구버전\)이 적용됩니다"
+)
+_HAS_CONTENT = re.compile(r"[가-힣A-Za-z0-9]{2,}")
+
+
+def _judgeable(c: Claim) -> bool:
+    """LLM 판정에 보낼 주장인지 본다 (안내 문구·괄호 조각처럼 약관 내용이 아닌 문장은 뺀다)."""
+    body = _REF_GROUP.sub(" ", c.text)
+    if not c.refs or not _HAS_CONTENT.search(body):
+        return False
+    if _BOILERPLATE.search(body) and not numbers(body):
+        return False
+    return True
+
+
 # ───────────────────────── 2층: LLM 판정 ─────────────────────────
 
 JUDGE_PROMPT = """당신은 보험 약관 답변의 사실 검증 담당입니다. 각 [주장]이 함께 주어진 [근거]로 뒷받침되는지만 판정하세요.
@@ -330,7 +353,7 @@ def verify_answer(
         return result
 
     if use_judge:
-        judged = [c for c in claims if c.refs and c.text.strip()]
+        judged = [c for c in claims if _judgeable(c)]
         if judged:
             try:
                 verdicts, llm = judge_claims(question, judged, hits)

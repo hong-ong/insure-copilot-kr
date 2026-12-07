@@ -20,6 +20,7 @@ RAG_PROMPT = """당신은 가온생명 사내 AI 어시스턴트입니다. 설�
 1. 아래 <근거> 태그 안의 내용으로만 답하세요. 근거에 없으면 추측하지 말고 insufficient=true 로 답하세요.
 2. 문장마다 그 문장을 뒷받침하는 근거 번호를 [S1]처럼 붙이세요. 사용한 근거 번호를 citations 배열에 넣으세요.
    숫자(한도·횟수·기간·비율·금액)가 들어간 문장에는 반드시 그 숫자가 적힌 근거 번호를 붙이세요.
+   [S1] 같은 근거 번호 말고 [규칙3] 같은 다른 표기는 쓰지 마세요. 아래 규칙이 붙이라고 한 안내 문구에는 근거 번호를 붙이지 마세요.
 3. 특정 고객의 보험금 지급 여부·보상 가능 여부를 판단하지 마세요. 일반 기준만 설명하세요.
    단, 특정 고객 없이 가상의 금액으로 계산을 묻는 질문(예: "도수치료 10만원이면 얼마 돌려받아?")은 판단이 아니라
    일반 기준 계산이므로 답하세요. 계산식에 근거 숫자를 쓰고, 끝에 "일반 기준에 따른 계산 예시이며 실제 지급액은 심사로 확정됩니다."를 붙이세요.
@@ -137,7 +138,7 @@ def answer_rag(client: Client, question: str, history: list[dict], as_of: str | 
         messages.append({"role": h["role"], "content": h["content"][:600]})
     messages.append({"role": "user", "content": f"[근거]\n{context}\n\n[질문]\n{question}"})
     data, result = complete_json(messages, trace_name="rag_answer", max_tokens=1200)
-    answer_text = (data.get("answer") or "").strip()
+    answer_text = re.sub(r"\s*\[규칙\s*\d+\]", "", (data.get("answer") or "")).strip()
     base_meta: dict = {"injection_flagged_lines": flagged} if flagged else {}
 
     if data.get("insufficient") or not answer_text:

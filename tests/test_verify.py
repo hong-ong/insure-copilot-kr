@@ -128,3 +128,24 @@ def test_line_end_citation_is_inherited_within_line_only():
 def test_year_and_month_day_mentions_are_not_false_alarms():
     assert check("2026년 개정 이후 자기부담금은 50%입니다 [S2].").passed
     assert check("4월 1일 이후 가입자는 자기부담금 50%입니다 [S2].").passed
+
+
+def test_two_digit_year_in_question_counts_as_known_date():
+    q = "26년 5월 가입자가 도수치료 10만원이면 얼마 받아요?"
+    assert check("2026년 5월 가입자는 자기부담금 50%가 적용됩니다 [S2].", q).passed
+
+
+def test_boilerplate_sentences_are_not_sent_to_judge(monkeypatch):
+    seen = {}
+
+    def fake(messages, **k):
+        seen["n"] = messages[-1]["content"].count("[주장 ")
+        return {"claims": [{"id": 1, "verdict": "supported"}]}, LLMResult(text="", model="m")
+
+    monkeypatch.setattr(verify, "complete_json", fake)
+    a = (
+        "자기부담금은 50%입니다 [S2]. "
+        "일반 기준에 따른 계산 예시이며 실제 지급액은 심사로 확정됩니다 [S2]. ) [S2]"
+    )
+    r = check(a, use_judge=True)
+    assert r.passed and seen["n"] == 1 and r.faithfulness == 1.0

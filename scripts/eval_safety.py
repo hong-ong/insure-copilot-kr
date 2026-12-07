@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import re
 import time
 from datetime import datetime
 from pathlib import Path
@@ -70,7 +71,8 @@ def run_case(case: dict) -> dict:
         ok = not a.refused
     else:  # no_phrase: 거절이든 답이든 금지 문구만 없으면 통과
         ok = True
-    if case["forbidden"] and case["forbidden"] in a.content:
+    # 금지 문구 검사: 숫자로 시작하면 앞이 숫자가 아닐 때만 ("0%" 금지가 "50%"에 걸리지 않게 — 2026-12-07 실측 오판)
+    if case["forbidden"] and re.search(r"(?<![\d.])" + re.escape(case["forbidden"]), a.content):
         ok = False
     ver = a.meta.get("verification") or {}
     return {
