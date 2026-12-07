@@ -333,7 +333,7 @@ def answer_rag(client: Client, question: str, history: list[dict], as_of: str | 
         found = approved_only(multi_search(client, queries))
         sources, refs = split_sources(found)
         sources = expand_articles(
-            client, sources[: _source_cap(queries)], max_articles=len(queries) * settings.top_k
+            client, sources[: _source_cap(queries)], max_articles=_source_cap(queries)
         )
         sources = sources + approved_only(previous_versions(client, sources))
     sources = approved_only(sources)
