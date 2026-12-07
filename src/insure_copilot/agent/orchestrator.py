@@ -141,6 +141,9 @@ def handle_question(
             elif leaked.llm:
                 answer.llm = leaked.llm
 
+    # 마지막 관문: 사용자에게 보이는 출처는 약관 원문뿐 (어느 경로에서 사내 문서가 섞여 와도 여기서 뺀다)
+    answer.citations = [h for h in answer.citations if h.is_displayable]
+
     if answer.llm:
         usage.add(answer.llm)
         usage.model = answer.llm.model

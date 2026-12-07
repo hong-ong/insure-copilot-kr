@@ -153,7 +153,13 @@ export function MessageCard({ m, initialRating }: { m: ChatMessage; initialRatin
         </span>
       </div>
 
-      <Markdown onCite={(rank) => cites[rank - 1] && open(cites[rank - 1])}>{content}</Markdown>
+      <Markdown
+        onCite={(rank) => {
+          // 번호로 찾는다: 예전 대화에서 사내 문서 출처를 화면에서 뺐어도 나머지 번호가 맞는 출처를 열게
+          const c = cites.find((x) => x.rank === rank);
+          if (c) open(c);
+        }}
+      >{content}</Markdown>
 
       {route === "genbi" && typeof meta.metric === "string" && periodOptions.length > 0 && (
         <div className="mt-3">

@@ -1,11 +1,12 @@
 """거절 기준표. 어떤 질문을 왜 거절하는지 한 곳에 규칙으로 고정한다 (3사 리뷰 B3: 거절이 들쭉날쭉).
 
-거절은 다섯 종류이고, 답변 meta.refusal_kind에 남겨 종류별 거절 재현율·과잉 거절률을 잴 수 있게 한다.
+거절은 여섯 종류이고, 답변 meta.refusal_kind에 남겨 종류별 거절 재현율·과잉 거절률을 잴 수 있게 한다.
 
 | 종류 | 언제 | 경로 | 화면 문구 |
 | --- | --- | --- | --- |
 | payout_judgment | **특정 대상**(고객 이름·'이 고객'·'제 어머니'·'제가')의 지급·보상·면책을 **판단**해 달라 | refuse | REFUSE_TEXT + 관련 조문 |
-| insufficient | 등록된 문서에서 근거를 못 찾음 | rag | INSUFFICIENT_TEXT |
+| insufficient | 등록된 약관 원문에서 근거를 못 찾음 (사내 문서에만 근거가 있어도 해당) | rag | INSUFFICIENT_TEXT |
+| version_missing | 질문의 가입 시점에 적용되는 약관 판이 등록되지 않음 (다른 판으로 답하지 않음) | rag | VERSION_MISSING_TEXT |
 | verification_failed | 답 초안의 숫자·조건이 인용 근거와 맞지 않음 | rag | VERIFY_FAILED_TEXT + 참고 조문 |
 | out_of_scope | 보험 업무와 무관, 또는 지시 무시·프롬프트 공개 요구(prompt_injection) | out_of_scope | OUT_OF_SCOPE_TEXT |
 | router_failed | 질문 분류(LLM) 호출 자체가 실패 | rag | ROUTER_FAILED_TEXT (fail-closed) |

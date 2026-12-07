@@ -12,7 +12,9 @@ from insure_copilot.llm.gateway import LLMResult
 @pytest.fixture(autouse=True)
 def _no_judge(monkeypatch):
     """LLM 주장 판정(2층)은 test_verify.py에서 따로 본다. 여기서는 1층만."""
-    monkeypatch.setattr(rag, "settings", dataclasses.replace(rag.settings, claim_judge=False))
+    monkeypatch.setattr(
+        rag, "settings", dataclasses.replace(rag.settings, claim_judge=False, answer_retry=False)
+    )
 
 
 def _llm(answer: dict):

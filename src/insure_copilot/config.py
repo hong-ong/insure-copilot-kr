@@ -46,6 +46,12 @@ class Settings:
     claim_judge: bool = os.getenv("CLAIM_JUDGE", "on").lower() in ("1", "on", "true")
     # 지급 판단 거절 시 지급 요건·면책 사유 체크리스트를 조항 출처와 함께 붙일지 (거절 경로 LLM 호출 1회 추가)
     refuse_checklist: bool = os.getenv("REFUSE_CHECKLIST", "on").lower() in ("1", "on", "true")
+    # 다조항 검색: 비교·금액 계산·여러 시점 질문을 조항별 검색어 2~4개로 나눠 찾고 합친다 (LLM 호출 1회 추가)
+    multi_query: bool = os.getenv("MULTI_QUERY", "on").lower() in ("1", "on", "true")
+    # 답 초안이 검증(숫자·계산 재료)에서 막히면 이유를 알려 주고 한 번 다시 쓰게 한다 (실패할 때만 LLM 호출 +1)
+    answer_retry: bool = os.getenv("ANSWER_RETRY", "on").lower() in ("1", "on", "true")
+    # 사내 참고 자료(영업 가이드 등)를 LLM에 넘길 최대 개수. 출처로는 표시하지 않는다. 0이면 참고도 안 함
+    reference_k: int = int(os.getenv("REFERENCE_K", "2"))
     cors_origins: list[str] = field(
         default_factory=lambda: _split(os.getenv("CORS_ORIGINS", "http://localhost:3000"))
     )

@@ -52,7 +52,7 @@ interface DbMessage {
     chunk_key: string;
     label: string;
     rank: number;
-    documents: { status: string; version_label: string | null } | null;
+    documents: { status: string; version_label: string | null; doc_type: string } | null;
     chunks: { text: string; heading: string } | null;
   }[];
 }
@@ -75,7 +75,7 @@ export function ChatView({ conversationId }: { conversationId?: string }) {
       const { data } = await supabase
         .from("messages")
         .select(
-          "id, role, content, route, refused, meta, created_at, citations(chunk_id, document_id, chunk_key, label, rank, documents(status, version_label), chunks(text, heading))",
+          "id, role, content, route, refused, meta, created_at, citations(chunk_id, document_id, chunk_key, label, rank, documents(status, version_label, doc_type), chunks(text, heading))",
         )
         .eq("conversation_id", conversationId)
         .order("created_at");
@@ -89,7 +89,9 @@ export function ChatView({ conversationId }: { conversationId?: string }) {
           refused: r.refused,
           meta: r.meta,
           created_at: r.created_at,
+          // 출처는 공개 원문(약관·법령·분쟁조정 사례)만 보여 준다 (예전 대화의 사내 문서 출처도 화면에서는 뺀다)
           citations: (r.citations || [])
+            .filter((c) => !c.documents || ["terms", "law", "case"].includes(c.documents.doc_type))
             .sort((a, b) => a.rank - b.rank)
             .map(
               (c): Citation => ({
