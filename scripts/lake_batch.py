@@ -25,7 +25,6 @@ import argparse
 import csv
 import hashlib
 import io
-import json
 import os
 import sys
 import time
@@ -118,12 +117,17 @@ def parse_file(file: str, product: str) -> dict:
         return {"file": file, "status": "needs_ocr", "score": report.score, "chunks": []}
     if verdict == "rejected":
         return {
-            "file": file, "status": "failed", "score": report.score, "chunks": [],
+            "file": file,
+            "status": "failed",
+            "score": report.score,
+            "chunks": [],
             "error": f"한글 인식률 {report.score:.1%} (반려 기준 미만) — 깨진 예: "
             + ", ".join(report.broken_samples[:5]),
         }
     # 약관은 질병코드·건강정보 마스킹을 끈다 (서비스 업로드와 같은 규칙)
-    pages = [masking.mask(p, disease_codes=False, person_health=False).text for p in extracted.pages]
+    pages = [
+        masking.mask(p, disease_codes=False, person_health=False).text for p in extracted.pages
+    ]
     text = PAGE_BREAK.join(pages)
     page_starts, pos = [], 0
     for p in pages:
@@ -138,18 +142,31 @@ def parse_file(file: str, product: str) -> dict:
         c.section = c.section and c.section.replace("\x00", "")
         c.chapter = c.chapter and c.chapter.replace("\x00", "")
         etext = lake_embedding_text(product, c)
-        out.append({
-            "seq": c.seq, "chunk_key": c.chunk_key, "section": c.section, "chapter": c.chapter,
-            "article_no": c.article_no, "article_title": c.article_title,
-            "paragraph_no": c.paragraph_no, "heading": c.heading, "page": c.page, "text": c.text,
-            "etext": etext, "text_hash": hashlib.sha1(etext.encode("utf-8")).hexdigest(),
-        })
+        out.append(
+            {
+                "seq": c.seq,
+                "chunk_key": c.chunk_key,
+                "section": c.section,
+                "chapter": c.chapter,
+                "article_no": c.article_no,
+                "article_title": c.article_title,
+                "paragraph_no": c.paragraph_no,
+                "heading": c.heading,
+                "page": c.page,
+                "text": c.text,
+                "etext": etext,
+                "text_hash": hashlib.sha1(etext.encode("utf-8")).hexdigest(),
+            }
+        )
     return {"file": file, "status": "parsed", "score": report.score, "chunks": out}
 
 
 def cmd_init(args) -> None:
     """스키마를 만들고, 1단계 매니페스트(manifest_full.csv)를 lake.files에 등록한다. 이미 있는 행의 상태는 그대로 둔다."""
-    pilot_names = {r["file_name"] for r in csv.DictReader(open(ROOT / "data" / "manifest.csv", encoding="utf-8"))}
+    pilot_names = {
+        r["file_name"]
+        for r in csv.DictReader(open(ROOT / "data" / "manifest.csv", encoding="utf-8"))
+    }
     with connect() as con:
         con.execute(SCHEMA)
         rows = list(csv.DictReader(open(LAKE / "manifest_full.csv", encoding="utf-8-sig")))
@@ -162,10 +179,21 @@ def cmd_init(args) -> None:
                        values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                        on conflict (file) do update set pilot = excluded.pilot""",
                     (
-                        r["file"], r["product_id"] or None, r["product_code"], r["product"], r["category"],
-                        r["period_id"] or None, r["sale_from"] or None, r["sale_to"] or None,
-                        r["bytes"], r["pages"] or None, r["sha256"], r["duplicate_of"] or None,
-                        r["scanned_like"] == "True", r["file"] in pilot_names, status,
+                        r["file"],
+                        r["product_id"] or None,
+                        r["product_code"],
+                        r["product"],
+                        r["category"],
+                        r["period_id"] or None,
+                        r["sale_from"] or None,
+                        r["sale_to"] or None,
+                        r["bytes"],
+                        r["pages"] or None,
+                        r["sha256"],
+                        r["duplicate_of"] or None,
+                        r["scanned_like"] == "True",
+                        r["file"] in pilot_names,
+                        status,
                     ),
                 )
     print(f"등록 {len(rows)}개 (파일럿 {len(pilot_names)}개)")
@@ -181,10 +209,22 @@ def _save_parsed(con, res: dict) -> None:
                 " paragraph_no, heading, page, text, text_hash) from stdin"
             ) as cp:
                 for c in res["chunks"]:
-                    cp.write_row((
-                        res["file"], c["seq"], c["chunk_key"], c["section"], c["chapter"], c["article_no"],
-                        c["article_title"], c["paragraph_no"], c["heading"], c["page"], c["text"], c["text_hash"],
-                    ))
+                    cp.write_row(
+                        (
+                            res["file"],
+                            c["seq"],
+                            c["chunk_key"],
+                            c["section"],
+                            c["chapter"],
+                            c["article_no"],
+                            c["article_title"],
+                            c["paragraph_no"],
+                            c["heading"],
+                            c["page"],
+                            c["text"],
+                            c["text_hash"],
+                        )
+                    )
         cur.execute(
             "update lake.files set status=%s, hangul_score=%s, chunks=%s, error=%s, updated_at=now() where file=%s",
             (res["status"], res.get("score"), len(res["chunks"]), res.get("error"), res["file"]),
@@ -207,12 +247,24 @@ def cmd_parse(args) -> None:
                 try:
                     res = fut.result()
                 except Exception as e:
-                    res = {"file": f, "status": "failed", "chunks": [], "error": f"{type(e).__name__}: {e}"[:500]}
+                    res = {
+                        "file": f,
+                        "status": "failed",
+                        "chunks": [],
+                        "error": f"{type(e).__name__}: {e}"[:500],
+                    }
                 try:
                     _save_parsed(con, res)
                 except Exception as e:  # 저장 실패도 파일 하나의 실패로 기록하고 계속한다
-                    _save_parsed(con, {"file": f, "status": "failed", "chunks": [],
-                                       "error": f"save: {type(e).__name__}: {e}"[:500]})
+                    _save_parsed(
+                        con,
+                        {
+                            "file": f,
+                            "status": "failed",
+                            "chunks": [],
+                            "error": f"save: {type(e).__name__}: {e}"[:500],
+                        },
+                    )
                 done += 1
                 if done % 50 == 0 or done == len(todo):
                     print(f"  {done}/{len(todo)} · {time.time() - started:,.0f}초", flush=True)
@@ -226,11 +278,15 @@ def _pending_texts(con, pilot: bool, limit: int) -> list[tuple[str, str]]:
                   c.section, c.chapter, c.heading, c.text
            from lake.chunks c join lake.files f using (file)
            where f.status = 'parsed'
+             and f.hangul_score >= 0.9                -- 규칙 3: 인식률 90% 이상만 (보류 판 제외)
+             and f.file not like '%%변경대비%%'         -- 규칙 1: 변경대비표는 목록에만
              and not exists (select 1 from lake.vectors v where v.text_hash = c.text_hash)""" + (
         " and f.pilot" if pilot else ""
     )
     out = []
-    for h, product, section, chapter, heading, text in con.execute(q + f" limit {limit}").fetchall():
+    for h, product, section, chapter, heading, text in con.execute(
+        q + f" limit {limit}"
+    ).fetchall():
         c = SimpleNamespace(section=section, chapter=chapter, heading=heading, text=text)
         out.append((h, lake_embedding_text(product, c)))
     return out
@@ -251,8 +307,10 @@ def _embed_batch(texts: list[str]) -> tuple[list[list[float]], int]:
     for attempt in range(8):
         try:
             resp = litellm.embedding(
-                model=settings.embedding_model, input=texts,
-                dimensions=settings.embedding_dim, task_type="RETRIEVAL_DOCUMENT",
+                model=settings.embedding_model,
+                input=texts,
+                dimensions=settings.embedding_dim,
+                task_type="RETRIEVAL_DOCUMENT",
             )
             tokens = (resp.usage.prompt_tokens if resp.usage else 0) or 0
             return [d["embedding"] for d in resp.data], tokens
@@ -278,7 +336,9 @@ def cmd_embed(args) -> int:
                 return total_new
             items = _pending_texts(con, args.pilot, 2000)
             if not items:
-                print(f"임베딩할 조각 없음 · 이번 실행 {total_new}개 · 누적 ${spent:.2f}", flush=True)
+                print(
+                    f"임베딩할 조각 없음 · 이번 실행 {total_new}개 · 누적 ${spent:.2f}", flush=True
+                )
                 break
             for i in range(0, len(items), EMBED_BATCH):
                 part = items[i : i + EMBED_BATCH]
@@ -298,7 +358,10 @@ def cmd_embed(args) -> int:
                     cur.executemany(
                         "insert into lake.vectors (text_hash, tokens, embedding) values (%s,%s,%s::vector)"
                         " on conflict do nothing",
-                        [(h, None, "[" + ",".join(f"{x:.6f}" for x in v) + "]") for (h, _), v in zip(part, vecs)],
+                        [
+                            (h, None, "[" + ",".join(f"{x:.6f}" for x in v) + "]")
+                            for (h, _), v in zip(part, vecs, strict=True)
+                        ],
                     )
                     cur.execute(
                         "insert into lake.embed_log (n_texts, tokens, usd) values (%s,%s,%s)",
@@ -324,9 +387,13 @@ def cmd_status(args) -> None:
             "select status, count(*), coalesce(sum(pages),0) from lake.files group by 1 order by 2 desc"
         ):
             print(f"{st:10s} {n:6d}개 · {pages:,}쪽")
-        nc, nh = con.execute("select count(*), count(distinct text_hash) from lake.chunks").fetchone()
+        nc, nh = con.execute(
+            "select count(*), count(distinct text_hash) from lake.chunks"
+        ).fetchone()
         nv = con.execute("select count(*) from lake.vectors").fetchone()[0]
-        tok, usd = con.execute("select coalesce(sum(tokens),0), coalesce(sum(usd),0) from lake.embed_log").fetchone()
+        tok, usd = con.execute(
+            "select coalesce(sum(tokens),0), coalesce(sum(usd),0) from lake.embed_log"
+        ).fetchone()
         print(f"조각 {nc:,} · 서로 다른 글 {nh:,} · 벡터 {nv:,} · 토큰 {tok:,} · ${float(usd):.2f}")
         for err, n in con.execute(
             "select left(error, 80), count(*) from lake.files where status='failed' group by 1 order by 2 desc limit 5"
@@ -340,7 +407,9 @@ def cmd_run(args) -> None:
         cmd_parse(args)
         n = cmd_embed(args)
         with connect() as con:
-            left = con.execute("select count(*) from lake.files where status='pending'").fetchone()[0]
+            left = con.execute("select count(*) from lake.files where status='pending'").fetchone()[
+                0
+            ]
             spent = _spent_usd(con)
         if spent >= args.max_usd or (left == 0 and n == 0):
             break
@@ -358,4 +427,10 @@ if __name__ == "__main__":
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--max-usd", type=float, default=1.0)
     a = ap.parse_args()
-    {"init": cmd_init, "parse": cmd_parse, "embed": cmd_embed, "run": cmd_run, "status": cmd_status}[a.cmd](a)
+    {
+        "init": cmd_init,
+        "parse": cmd_parse,
+        "embed": cmd_embed,
+        "run": cmd_run,
+        "status": cmd_status,
+    }[a.cmd](a)
