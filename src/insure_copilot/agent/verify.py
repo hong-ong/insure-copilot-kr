@@ -13,7 +13,9 @@
 2층 (LLM 판정, 설정 CLAIM_JUDGE=on일 때)
     인용이 달린 주장마다 "근거가 이 주장을 뒷받침하는가"를 LLM에게 묻는다.
     unsupported 가 하나라도 있으면 막는다. 뒷받침된 비율을 faithfulness로 기록한다 (평가 지표 재료).
-    판정 호출이 실패하면 1층 결과만으로 판단하고 meta.judge="unavailable"로 남긴다.
+    판정 호출이 실패하면(429·타임아웃·JSON 깨짐) 답을 내보내지 않는다 (fail-closed, 2026-12-07 재홍 결정).
+    reason="judge_unavailable", meta.judge="unavailable"로 남기고, 답변 쪽에서 '검증을 마치지 못해 보류' 안내를 낸다.
+    예전에는 1층 결과만으로 통과시켰는데, S14처럼 2층만 잡는 오류(틀린 계산)가 그대로 나갈 수 있었다.
 """
 
 from __future__ import annotations
@@ -360,7 +362,11 @@ def verify_answer(
             try:
                 verdicts, llm = judge_claims(question, judged, hits)
             except Exception:
-                result.judge = "unavailable"
+                verdicts, llm = {}, None
+            if not verdicts:
+                # 호출 실패, 또는 판정 결과를 하나도 읽지 못함 → 검증을 못 했으니 내보내지 않는다
+                result.judge, result.llm = "unavailable", llm
+                result.passed, result.reason = False, "judge_unavailable"
             else:
                 result.judge, result.llm = "ok", llm
                 supported = 0

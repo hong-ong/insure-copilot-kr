@@ -182,3 +182,26 @@ def test_citations_array_only_is_still_used(monkeypatch):
     assert (
         not out.refused and [h.id for h in out.citations] == ["c5"] and out.content.endswith("[1]")
     )
+
+
+def test_judge_failure_withholds_answer_and_exempts_quota(monkeypatch):
+    """CLAIM_JUDGE=on에서 판정 호출이 실패하면 보류 안내 + 약관 참고 조문 + 데모 한도 제외 표시."""
+    from insure_copilot.agent import verify
+
+    monkeypatch.setattr(rag, "settings", dataclasses.replace(rag.settings, claim_judge=True))
+    monkeypatch.setattr(rag, "search", lambda *a, **k: _hits())
+    monkeypatch.setattr(rag, "previous_versions", lambda *a, **k: [])
+    monkeypatch.setattr(
+        rag, "complete_json", _llm({"answer": "한도는 300만원입니다 [S3].", "citations": ["S3"]})
+    )
+
+    def boom(*a, **k):
+        raise TimeoutError("judge timeout")
+
+    monkeypatch.setattr(verify, "complete_json", boom)
+    out = rag.answer_rag(None, "도수치료 한도", [], None)
+    assert out.refused and out.content == rag.JUDGE_UNAVAILABLE_TEXT
+    assert out.meta["refusal_kind"] == "verification_unavailable"
+    assert out.meta["reason"] == "judge_unavailable" and out.meta["quota_exempt"] is True
+    assert out.meta["verification"]["judge"] == "unavailable"
+    assert out.citations and all(h.is_displayable for h in out.citations)  # 참고 조문은 약관 원문만
