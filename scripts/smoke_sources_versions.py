@@ -27,7 +27,10 @@ def main() -> int:
     """질문마다 라우팅 → 답변을 돌리고, 사내 문서 출처가 하나라도 나오면 실패로 끝낸다."""
     client = db.service()
     leaked = 0
-    for q in QUESTIONS:
+    only = [int(x) for x in sys.argv[1:]]  # 예: python scripts/smoke_sources_versions.py 2
+    for n, q in enumerate(QUESTIONS, 1):
+        if only and n not in only:
+            continue
         d = route_question(q, [])
         if d.route != "rag":
             print(f"\n■ {q}\n  route={d.route} (rag 아님, 건너뜀)")
@@ -55,6 +58,13 @@ def main() -> int:
                 print(f"  {key}:", json.dumps(m[key], ensure_ascii=False))
         v = m.get("verification") or {}
         print(f"  검증: passed={v.get('passed')} faithfulness={v.get('faithfulness')}")
+        if a.refused and v:
+            # 왜 막혔는지: 막힌 주장과 LLM 초안
+            for c in v.get("claims") or []:
+                if c.get("status") not in ("ok", "no_fact"):
+                    print(f"  막힌 주장[{c.get('status')}]: {c.get('text')} → {c.get('detail')}")
+            if "raw" in m:
+                print("  초안:", m["raw"])
     print(f"\n사내 문서가 출처로 나온 건: {leaked}")
     return 1 if leaked else 0
 
