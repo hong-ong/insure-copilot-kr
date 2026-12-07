@@ -104,15 +104,34 @@ def test_llm_judge_supported_records_faithfulness(monkeypatch):
     assert r.passed and r.faithfulness == 1.0 and r.judge == "ok"
 
 
-def test_llm_judge_failure_falls_back_to_rule_layer(monkeypatch):
+def test_llm_judge_failure_withholds_answer(monkeypatch):
+    """판정 2층이 실패하면 1층을 통과했어도 내보내지 않는다 (fail-closed, 2026-12-07 재홍 결정)."""
+
     def boom(*a, **k):
-        raise RuntimeError("rate limit")
+        raise RuntimeError("429 rate limit")
 
     monkeypatch.setattr(verify, "complete_json", boom)
-    ok = check("도수치료는 연간 300만원까지 보상합니다 [S1].", use_judge=True)
-    assert ok.passed and ok.judge == "unavailable"
+    r = check("도수치료는 연간 300만원까지 보상합니다 [S1].", use_judge=True)
+    assert not r.passed and r.reason == "judge_unavailable" and r.judge == "unavailable"
     bad = check("도수치료는 연간 999만원까지 보상합니다 [S1].", use_judge=True)
-    assert not bad.passed  # 판정이 죽어도 규칙 층은 그대로 막는다
+    assert (
+        not bad.passed and bad.reason == "fabricated_number"
+    )  # 1층이 먼저 막으면 그 이유가 남는다
+
+
+def test_llm_judge_unreadable_result_withholds_answer(monkeypatch):
+    monkeypatch.setattr(verify, "complete_json", lambda m, **k: ({}, LLMResult(text="", model="m")))
+    r = check("도수치료는 연간 300만원까지 보상합니다 [S1].", use_judge=True)
+    assert not r.passed and r.reason == "judge_unavailable"
+
+
+def test_judge_off_keeps_rule_layer_only(monkeypatch):
+    def must_not_call(*a, **k):
+        raise AssertionError("CLAIM_JUDGE=off면 판정 호출이 없어야 함")
+
+    monkeypatch.setattr(verify, "complete_json", must_not_call)
+    r = check("도수치료는 연간 300만원까지 보상합니다 [S1].", use_judge=False)
+    assert r.passed and r.judge == "off"
 
 
 def test_line_end_citation_is_inherited_within_line_only():

@@ -66,6 +66,12 @@ OUT_OF_SCOPE_TEXT = (
     "보험 약관, 사내 규정, 회의록, 실적 지표에 대해 물어봐 주세요."
 )
 
+JUDGE_UNAVAILABLE_TEXT = (
+    "답변 초안은 만들었지만 근거 대조 검증을 마치지 못해 답을 보류했어요. "
+    "잠시 후 다시 물어봐 주세요. 급하면 아래 참고 조문 원문을 직접 확인해 주세요. "
+    "(시스템 쪽 문제라 데모 질문 횟수에서 빼 드려요.)"
+)
+
 VERIFY_FAILED_TEXT = (
     "답변 초안의 일부 내용(숫자·조건)이 인용한 근거 조항과 맞지 않아 보여 드리지 않았어요. "
     "아래 참고 조문 원문을 직접 확인하시거나, 상품명·담보명·조항을 넣어 다시 질문해 주세요."
@@ -562,6 +568,21 @@ def _check_draft(
     if check.llm:
         result.add(check.llm)
     meta = {**base_meta, "verification": check.to_meta()}
+    if not check.passed and check.reason == "judge_unavailable":
+        # 판정 2층이 실패: 검증을 못 한 답은 내보내지 않는다 (fail-closed). 시스템 쪽 실패라 데모 한도에서 뺀다
+        return Answer(
+            content=JUDGE_UNAVAILABLE_TEXT,
+            route="rag",
+            refused=True,
+            citations=_draft_citations(answer_text, sources),
+            llm=result,
+            meta={
+                **meta,
+                "reason": "judge_unavailable",
+                "refusal_kind": "verification_unavailable",
+                "quota_exempt": True,
+            },
+        )
     if not check.passed:
         return Answer(
             content=VERIFY_FAILED_TEXT,

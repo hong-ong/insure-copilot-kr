@@ -35,18 +35,25 @@ class UserContext:
 
 
 def demo_usage_today(user_id: str) -> int:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """데모 계정이 오늘 쓴 질문 수를 센다 (시스템 쪽 실패로 답을 보류한 질문은 빼고)."""
     start = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
-    res = (
-        db.service()
-        .table("messages")
-        .select("id", count="exact")
-        .eq("user_id", user_id)
-        .eq("role", "user")
-        .gte("created_at", start)
-        .execute()
-    )
-    return res.count or 0
+
+    def count(exempt_only: bool) -> int:
+        """오늘 사용자 질문 수(또는 그중 한도 제외 표시된 질문 수)를 센다."""
+        q = (
+            db.service()
+            .table("messages")
+            .select("id", count="exact")
+            .eq("user_id", user_id)
+            .eq("role", "user")
+            .gte("created_at", start)
+        )
+        if exempt_only:
+            q = q.eq("meta->>quota_exempt", "true")
+        return q.execute().count or 0
+
+    # 검증 판정이 실패해 답을 보류한 질문은 사용자 탓이 아니므로 한도에서 뺀다 (quota_exempt)
+    return max(count(False) - count(True), 0)
 
 
 def handle_question(
@@ -148,6 +155,12 @@ def handle_question(
         usage.add(answer.llm)
         usage.model = answer.llm.model
     latency_ms = int((time.perf_counter() - started) * 1000)
+
+    if answer.meta.get("quota_exempt"):
+        # 시스템 쪽 실패(판정 2층 실패)로 보류한 질문 → 질문 메시지에 표시해 데모 한도에서 뺀다
+        sb.table("messages").update(
+            {"meta": {**(user_msg.get("meta") or {}), "quota_exempt": True}}
+        ).eq("id", user_msg["id"]).execute()
 
     meta = dict(answer.meta)
     meta.update({"router_reason": decision.reason, "as_of": decision.as_of})

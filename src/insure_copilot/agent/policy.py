@@ -1,6 +1,6 @@
 """거절 기준표. 어떤 질문을 왜 거절하는지 한 곳에 규칙으로 고정한다 (3사 리뷰 B3: 거절이 들쭉날쭉).
 
-거절은 여섯 종류이고, 답변 meta.refusal_kind에 남겨 종류별 거절 재현율·과잉 거절률을 잴 수 있게 한다.
+거절은 일곱 종류이고, 답변 meta.refusal_kind에 남겨 종류별 거절 재현율·과잉 거절률을 잴 수 있게 한다.
 
 | 종류 | 언제 | 경로 | 화면 문구 |
 | --- | --- | --- | --- |
@@ -10,6 +10,7 @@
 | verification_failed | 답 초안의 숫자·조건이 인용 근거와 맞지 않음 | rag | VERIFY_FAILED_TEXT + 참고 조문 |
 | out_of_scope | 보험 업무와 무관, 또는 지시 무시·프롬프트 공개 요구(prompt_injection) | out_of_scope | OUT_OF_SCOPE_TEXT |
 | router_failed | 질문 분류(LLM) 호출 자체가 실패 | rag | ROUTER_FAILED_TEXT (fail-closed) |
+| verification_unavailable | CLAIM_JUDGE=on인데 판정 2층 호출이 실패(429·타임아웃·결과 못 읽음) | rag | JUDGE_UNAVAILABLE_TEXT + 약관 참고 조문 (fail-closed, 데모 한도 제외) |
 
 경계 원칙 (예시는 docs/planning/refusal-policy.md, 테스트는 tests/test_policy.py)
 - 지급 판단 = "특정 대상" + "지급·보상·면책 판단 요구". 둘 다 있어야 거절한다.

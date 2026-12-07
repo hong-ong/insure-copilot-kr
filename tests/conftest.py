@@ -68,7 +68,20 @@ class _Query:
         return self
 
     def eq(self, k, v):
-        self.filters.append(lambda r: r.get(k) == v)
+        if "->>" in k:  # jsonb 경로 (예: meta->>quota_exempt): Postgres처럼 값을 문자열로 비교
+            col, key = k.split("->>")
+
+            def match(r):
+                val = (r.get(col) or {}).get(key)
+                return val is not None and str(val).lower() == str(v).lower()
+
+            self.filters.append(match)
+        else:
+            self.filters.append(lambda r: r.get(k) == v)
+        return self
+
+    def gte(self, k, v):
+        self.filters.append(lambda r: r.get(k) is not None and r.get(k) >= v)
         return self
 
     def neq(self, k, v):
