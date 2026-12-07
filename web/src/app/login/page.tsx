@@ -1,33 +1,13 @@
-// 로그인 화면 = 간단 소개 + 간편로그인(Google·Kakao) + 이메일 + 데모 체험 3종 + 푸터.
+// 로그인 화면 = 간단 소개 + 데모 체험 3종(맨 위) + 켜진 간편로그인만 + 이메일 + 푸터.
 "use client";
 
 import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Briefcase, Loader2, Mail, Scale, ShieldCheck } from "lucide-react";
+import { Loader2, Mail } from "lucide-react";
 import { Footer, Wordmark } from "@/components/Brand";
 import { supabaseBrowser } from "@/lib/supabase/client";
-import { api } from "@/lib/api";
+import { DemoButtons } from "@/components/DemoButtons";
 
-const DEMOS = [
-  {
-    role: "agent",
-    label: "설계사로 체험",
-    desc: "약관 검색·출처 확인, 판단 요구 거절, 내 실적 지표",
-    icon: Briefcase,
-  },
-  {
-    role: "legal",
-    label: "본사 법무팀으로 체험",
-    desc: "판단 문의함, 개정 영향 분석, 신구대비표, 피드백 검토",
-    icon: Scale,
-  },
-  {
-    role: "ax_admin",
-    label: "AX 관리자로 체험",
-    desc: "평가 대시보드, 비용·토큰·로그",
-    icon: ShieldCheck,
-  },
-] as const;
 
 function LoginInner() {
   const router = useRouter();
@@ -54,7 +34,7 @@ function LoginInner() {
 
   async function oauth(provider: OAuthProvider) {
     if (providers && !providers[provider]) {
-      setError(`${provider === "google" ? "Google" : "카카오"} 로그인은 준비 중이에요. 이메일 또는 데모로 체험해 주세요.`);
+      setError("지금은 이메일 로그인 또는 데모 체험을 이용해 주세요.");
       return;
     }
     setBusy(provider);
@@ -96,24 +76,22 @@ function LoginInner() {
     setBusy(null);
   }
 
-  async function demo(role: (typeof DEMOS)[number]["role"]) {
-    setBusy(role);
-    setError(null);
-    try {
-      const { error } = await supabase.auth.signInAnonymously();
-      if (error) throw error;
-      await api("/demo/start", { method: "POST", json: { role } });
-      router.replace("/chat");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "데모 로그인에 실패했어요.");
-      await supabase.auth.signOut();
-      setBusy(null);
-    }
-  }
-
   return (
     <div className="rounded-2xl border border-line bg-bg p-5 shadow-sm">
+      <p className="mb-2 text-sm font-bold">가입 없이 바로 체험</p>
+      <DemoButtons layout="list" />
+      <p className="mt-2 text-xs text-muted">
+        데모는 하루 질문 횟수가 정해져 있고 일부 기능은 읽기 전용이에요. 가입하면 파일 업로드·검색 기록 저장까지 모두 사용할 수 있습니다.
+      </p>
+
+      <div className="my-5 flex items-center gap-3 text-xs text-muted">
+        <span className="h-px flex-1 bg-line" />
+        또는 로그인 · 가입
+        <span className="h-px flex-1 bg-line" />
+      </div>
+
       <div className="space-y-2">
+        {providers?.google && (
         <button
           onClick={() => oauth("google")}
           disabled={!!busy}
@@ -121,8 +99,9 @@ function LoginInner() {
         >
           {busy === "google" ? <Loader2 className="h-4 w-4 animate-spin" /> : <GoogleIcon />}
           Google로 계속
-          {providers?.google === false && <SoonBadge />}
         </button>
+        )}
+        {providers?.kakao && (
         <button
           onClick={() => oauth("kakao")}
           disabled={!!busy}
@@ -130,8 +109,8 @@ function LoginInner() {
         >
           {busy === "kakao" ? <Loader2 className="h-4 w-4 animate-spin" /> : <KakaoIcon />}
           카카오로 계속
-          {providers?.kakao === false && <SoonBadge />}
         </button>
+        )}
         {!showEmail ? (
           <button
             onClick={() => setShowEmail(true)}
@@ -180,34 +159,6 @@ function LoginInner() {
         )}
       </div>
 
-      <div className="my-5 flex items-center gap-3 text-xs text-muted">
-        <span className="h-px flex-1 bg-line" />
-        또는 가입 없이 데모로 체험
-        <span className="h-px flex-1 bg-line" />
-      </div>
-
-      <div className="grid gap-2">
-        {DEMOS.map((d) => (
-          <button
-            key={d.role}
-            onClick={() => demo(d.role)}
-            disabled={!!busy}
-            className="flex items-center gap-3 rounded-lg border border-line px-3 py-2.5 text-left hover:border-brand hover:bg-brand-soft disabled:opacity-60"
-          >
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-soft text-brand">
-              {busy === d.role ? <Loader2 className="h-4 w-4 animate-spin" /> : <d.icon className="h-4 w-4" />}
-            </span>
-            <span>
-              <span className="block text-sm font-semibold">{d.label}</span>
-              <span className="block text-xs text-muted">{d.desc}</span>
-            </span>
-          </button>
-        ))}
-      </div>
-      <p className="mt-3 text-center text-xs text-muted">
-        데모는 하루 10회 질문, 일부 기능만 쓸 수 있어요. 가입하면 파일 업로드·회의록·검색 기록 저장까지 모두 사용할 수 있습니다.
-      </p>
-
       {error && <p className="mt-3 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}
       {info && <p className="mt-3 rounded-lg bg-accent-soft px-3 py-2 text-sm text-success">{info}</p>}
     </div>
@@ -239,9 +190,6 @@ export default function LoginPage() {
 
 type OAuthProvider = "google" | "kakao";
 
-function SoonBadge() {
-  return <span className="rounded-full bg-black/10 px-2 py-0.5 text-[11px] font-medium opacity-70">준비 중</span>;
-}
 
 function GoogleIcon() {
   return (

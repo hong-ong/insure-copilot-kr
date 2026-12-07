@@ -34,7 +34,8 @@ export async function middleware(request: NextRequest) {
     url.search = "";
     return NextResponse.redirect(url);
   }
-  if (user && (path === "/" || path === "/login")) {
+  // 데모(익명) 세션은 홈·로그인 화면을 그대로 보여 준다 → 다음 사람이 같은 브라우저에서 새 데모를 시작할 수 있게
+  if (user && !user.is_anonymous && (path === "/" || path === "/login")) {
     const url = request.nextUrl.clone();
     url.pathname = "/chat";
     url.search = "";

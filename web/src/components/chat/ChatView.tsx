@@ -15,7 +15,7 @@ const EXAMPLES: Record<Role, string[]> = {
     "작년에 가입한 고객은 도수치료 한도가 어떻게 돼?",
     "이 고객 보험금 받을 수 있어? 허리 디스크로 도수치료 30회 받았대",
     "내 13회차 유지율 알려줘",
-    "도수치료 한도 줄인 이유가 뭐였지?",
+    "우리 지점 설계사 유지율 순위 보여줘",
     "청약철회는 언제까지 할 수 있어?",
   ],
   staff: [
@@ -34,7 +34,7 @@ const EXAMPLES: Record<Role, string[]> = {
     "이번 분기 채널별 13회차 유지율",
     "실비로 도수치료 몇 번까지 돼?",
     "AI 답변을 고객에게 그대로 보내도 돼?",
-    "1인당 신계약 건수 지점별로 보여줘",
+    "최근 12개월 설계사별 13회차 유지율",
   ],
 };
 
@@ -58,7 +58,7 @@ interface DbMessage {
 }
 
 export function ChatView({ conversationId }: { conversationId?: string }) {
-  const { profile, bumpConversations, refreshMe } = useApp();
+  const { profile, demo, bumpConversations, refreshMe } = useApp();
   const [convId, setConvId] = useState<string | undefined>(conversationId);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [ratings, setRatings] = useState<Record<string, number>>({});
@@ -120,7 +120,7 @@ export function ChatView({ conversationId }: { conversationId?: string }) {
 
   async function send(text?: string) {
     const question = (text ?? input).trim();
-    if (!question || sending) return;
+    if (!question || sending || outOfQuota) return;
     setInput("");
     setSending(true);
     const tempId = `tmp-${Date.now()}`;
@@ -151,6 +151,9 @@ export function ChatView({ conversationId }: { conversationId?: string }) {
   }
 
   const empty = !loading && messages.length === 0;
+  // 데모 질문 한도: 다 쓰기 전에 미리 알려 주고, 다 쓰면 입력을 막는다 (보내고 나서 오류를 보는 일이 없게)
+  const remaining = profile?.is_demo && demo ? Math.max(demo.limit - demo.used, 0) : null;
+  const outOfQuota = remaining === 0;
   const examples = EXAMPLES[profile?.role || "agent"];
 
   return (
@@ -194,6 +197,17 @@ export function ChatView({ conversationId }: { conversationId?: string }) {
 
       <div className="shrink-0 px-4 pb-3">
         <div className="mx-auto max-w-3xl">
+          {remaining !== null && remaining <= 3 && (
+            <p
+              className={`mb-2 rounded-lg px-3 py-2 text-center text-xs ${
+                outOfQuota ? "bg-danger-soft text-danger" : "bg-warning-soft text-warning"
+              }`}
+            >
+              {outOfQuota
+                ? `데모는 하루 ${demo?.limit}회까지 질문할 수 있어요. 오늘 질문을 모두 썼어요. 가입하면 제한 없이 쓸 수 있습니다.`
+                : `데모 질문이 오늘 ${remaining}회 남았어요. 지표 카드의 "기간 바꾸기"는 횟수에 세지 않아요.`}
+            </p>
+          )}
           <div className="flex items-end gap-2 rounded-2xl border border-line bg-bg p-2 shadow-sm focus-within:border-brand">
             <textarea
               ref={textRef}
@@ -210,12 +224,13 @@ export function ChatView({ conversationId }: { conversationId?: string }) {
                   send();
                 }
               }}
-              placeholder="약관·규정·회의록·실적 지표를 물어보세요"
+              disabled={outOfQuota}
+              placeholder={outOfQuota ? "오늘 데모 질문을 모두 썼어요" : "약관·규정·회의록·실적 지표를 물어보세요"}
               className="max-h-40 min-h-[40px] flex-1 resize-none bg-transparent px-2 py-2 text-[15px] outline-none"
             />
             <button
               onClick={() => send()}
-              disabled={!input.trim() || sending}
+              disabled={!input.trim() || sending || outOfQuota}
               className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand text-white disabled:opacity-30"
               aria-label="보내기"
             >
