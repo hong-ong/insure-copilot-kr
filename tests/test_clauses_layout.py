@@ -166,3 +166,13 @@ def test_section_title_start_is_title_line_not_previous_sentence():
     title, pos = clauses._section_title(text, text.index("제1관"), 0)
     assert title and title.startswith("무배당")
     assert text[pos:].startswith("무배당")
+
+
+def test_real_start_ignores_reference_at_line_start():
+    """줄 첫머리의 본문 참조("제5조(…)에서 정한")를 다음 조 제목으로 보지 않는다 (눈 검수 2차 R24)."""
+    text = (
+        "제1조 (목적)\n이 보험계약은 계약자와 회사 사이에\n"
+        "제5조(보험금의 지급사유)에서 정한 위험을 보장\n하기 위하여 체결됩니다.\n제2조 (용어의 정의)\n"
+    )
+    m = clauses.SECTION_START_RE.search(text)
+    assert clauses._is_real_start(text, m)

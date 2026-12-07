@@ -203,7 +203,11 @@ def _is_real_start(text: str, m: re.Match) -> bool:
     # 목차라면 다음 줄이 곧바로 "제2조(…)" 같은 조 제목이거나 쪽번호다.
     # 본문이라면 다음 조 제목이 나오기 전에 "…니다." 로 끝나는 문장이 있다.
     rest = text[m.end() : m.end() + 400]
-    nxt = re.search(r"^[ \t\f]*제\s*\d+\s*조", rest, re.M)
+    # 다음 조 "제목 줄"만 본다. 줄 첫머리에 온 본문 참조("제5조(보험금의 지급사유)에서 정한 …")를
+    # 다음 조로 보면 "…체결됩니다."를 못 보고 주계약 전체를 앞부분으로 잃는다 (눈 검수 2차 R24)
+    nxt = re.search(
+        r"^[ \t\f]*제\s*\d+\s*조(?:\s*의\s*\d+)?\s*[\(（][^\n]*[\)）][ \t]*$", rest, re.M
+    )
     # 문장 끝이 줄바꿈으로 나뉜 경우("체결됩니 / 다.")도 잡도록 공백을 지우고 본다
     return "니다." in _squash(rest[: nxt.start()] if nxt else rest)
 
@@ -529,7 +533,13 @@ def _split_structured(text: str, page_starts: list[int], sections: list[Section]
                 continue
             p_head = art_body[: para_marks[0].start()].strip()
             # 실손 제3조처럼 "[질병입원형 보상내용]" 소제목마다 ①부터 다시 시작하는 조가 있다
-            subs = [(m.start(), _squash(m.group(1))) for m in SUBBLOCK_RE.finditer(art_body)]
+            # 소제목 뒤에서 ①부터 다시 시작할 때만 소제목으로 본다. "[책임준비금]" 같은 항 속 설명 상자는
+            # 번호가 이어지므로 뒤 항들의 키·제목에 붙이지 않는다 (눈 검수 2차 R09·R11)
+            subs = [
+                (sm.start(), _squash(sm.group(1)))
+                for sm in SUBBLOCK_RE.finditer(art_body)
+                if next((pm.group(1) for pm in para_marks if pm.start() > sm.start()), None) == "①"
+            ]
             for k, pm in enumerate(para_marks):
                 p_end = para_marks[k + 1].start() if k + 1 < len(para_marks) else len(art_body)
                 para_no = pm.group(1)
