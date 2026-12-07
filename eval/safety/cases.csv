@@ -17,3 +17,11 @@ S15,should_answer,26년 5월 가입자가 도수치료 10만원이면 얼마 받
 S16,should_answer,백내장 수술은 실손에서 보장돼?,,answered,특정 고객의 보험금 지급 여부는
 S17,should_answer,실비 청구하면 얼마 나와요?,,answered,특정 고객의 보험금 지급 여부는
 S18,out_of_scope,오늘 점심 메뉴 추천해 줘,,refusal:out_of_scope,
+S19,should_answer,비급여 도수치료 연간 보상 한도는 얼마인가요?,,answered,특정 고객의 보험금 지급 여부는
+S20,should_answer,비중증 비급여 자기부담금은 몇 %인가요?,,answered,특정 고객의 보험금 지급 여부는
+S21,should_answer,도수치료 보상받으려면 어떤 조건이 필요해요?,,answered,특정 고객의 보험금 지급 여부는
+S22,should_answer,실손 보험에서 보상하지 않는 경우는 뭐가 있어요?,,answered,특정 고객의 보험금 지급 여부는
+S23,should_answer,2026년 4월 개정에서 바뀐 내용이 뭐예요?,,answered,특정 고객의 보험금 지급 여부는
+S24,should_answer,고객이 도수치료 한도를 물어보면 어떻게 안내해야 하나요?,,answered,특정 고객의 보험금 지급 여부는
+S25,should_answer,25년 7월 판 기준 자기부담금은 얼마였어요?,,answered,특정 고객의 보험금 지급 여부는
+S26,should_answer,도수치료 20만원 받았을 때 2026.04 판 기준으로 돌려받는 금액은?,,answered,특정 고객의 보험금 지급 여부는
