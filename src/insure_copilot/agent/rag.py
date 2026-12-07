@@ -316,7 +316,7 @@ def answer_rag(client: Client, question: str, history: list[dict], as_of: str | 
         found = approved_only(multi_search(client, queries, include_expired=True))
         found_sources, refs = split_sources(found)
         found_sources = expand_articles(
-            client, found_sources[: _source_cap(queries)], max_articles=4
+            client, found_sources[: _source_cap(queries)], max_articles=_source_cap(queries)
         )
         pvs = versions_for_periods(client, found_sources, periods)
         if not any(pv.hits for pv in pvs):
@@ -332,7 +332,9 @@ def answer_rag(client: Client, question: str, history: list[dict], as_of: str | 
     else:
         found = approved_only(multi_search(client, queries))
         sources, refs = split_sources(found)
-        sources = expand_articles(client, sources[: _source_cap(queries)], max_articles=8)
+        sources = expand_articles(
+            client, sources[: _source_cap(queries)], max_articles=len(queries) * settings.top_k
+        )
         sources = sources + approved_only(previous_versions(client, sources))
     sources = approved_only(sources)
     if not sources:

@@ -17,7 +17,8 @@ from dataclasses import dataclass
 
 from insure_copilot.agent.verify import numbers
 
-_PLACEHOLDER = re.compile(r"\{\s*(C\d{1,2})\.(지급액|자기부담금)\s*\}")
+# 뒤에 붙은 '원'까지 먹는다 (실측: LLM이 "{C1.지급액}원"이라고 써서 "70,000원원"이 나옴)
+_PLACEHOLDER = re.compile(r"\{\s*(C\d{1,2})\.(지급액|자기부담금)\s*\}(?:\s*원)?")
 
 
 @dataclass

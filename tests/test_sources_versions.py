@@ -562,3 +562,14 @@ def test_llm_insufficient_with_terms_evidence_uses_plain_text(monkeypatch):
     monkeypatch.setattr(rag, "previous_versions", lambda *a, **k: [])
     monkeypatch.setattr(rag, "complete_json", _llm({"answer": "", "insufficient": True}))
     assert rag.answer_rag(None, "q", [], None).content == rag.INSUFFICIENT_TEXT
+
+
+def test_placeholder_followed_by_won_is_not_doubled():
+    c = payout.compute(
+        [{"id": "C1", "amount": 100000, "rate_pct": 30, "min_deductible": 30000, "refs": ["S1"]}],
+        "10만원이면?",
+        [TERMS_6],
+    )
+    assert payout.fill("{C1.지급액}원입니다", c)[0] == "70,000원입니다"
+    text, _, restore = payout.protect("{C1.지급액} 원입니다", c)
+    assert payout.restore_values(text, restore) == "70,000원입니다"
