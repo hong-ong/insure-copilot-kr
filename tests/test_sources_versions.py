@@ -523,3 +523,42 @@ def test_blocked_draft_is_retried_once_with_reason(monkeypatch):
 def test_formula_omits_zero_minimum():
     c = payout.Calc("C1", 100000, 30, 0, [1])
     assert payout.formula(c, "지급액") == "〔코드 계산 100,000원 − 100,000원×30%〕"
+
+
+def test_amount_question_answered_without_calculation_is_retried(monkeypatch):
+    monkeypatch.setattr(rag, "settings", dataclasses.replace(rag.settings, answer_retry=True))
+    monkeypatch.setattr(rag, "search", lambda *a, **k: [make_hit(1, TERMS_6)])
+    monkeypatch.setattr(rag, "previous_versions", lambda *a, **k: [])
+    drafts = [
+        {"answer": "비급여 자기부담금은 30%입니다 [S1]."},  # 금액을 물었는데 계산 없음
+        {
+            "answer": "{C1.지급액}입니다 [S1].",
+            "calculations": [
+                {
+                    "id": "C1",
+                    "amount": 100000,
+                    "rate_pct": 30,
+                    "min_deductible": 30000,
+                    "refs": ["S1"],
+                }
+            ],
+        },
+    ]
+    n = []
+
+    def fake(messages, **k):
+        n.append(messages[-1]["content"])
+        return drafts[len(n) - 1], LLMResult(text="", model="m")
+
+    monkeypatch.setattr(rag, "complete_json", fake)
+    out = rag.answer_rag(None, "도수치료 10만원이면 얼마 받아?", [], None)
+    assert len(n) == 2 and "금액을 물었는데 계산하지 않음" in n[1]
+    assert "70,000원" in out.content
+
+
+def test_llm_insufficient_with_terms_evidence_uses_plain_text(monkeypatch):
+    # 약관 근거가 있는데 LLM이 물러난 경우: '사내 기준일 수 있다'는 안내를 쓰지 않는다
+    monkeypatch.setattr(rag, "search", lambda *a, **k: [internal(1, GUIDE), make_hit(2, TERMS_6)])
+    monkeypatch.setattr(rag, "previous_versions", lambda *a, **k: [])
+    monkeypatch.setattr(rag, "complete_json", _llm({"answer": "", "insufficient": True}))
+    assert rag.answer_rag(None, "q", [], None).content == rag.INSUFFICIENT_TEXT

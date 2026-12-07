@@ -332,7 +332,7 @@ def answer_rag(client: Client, question: str, history: list[dict], as_of: str | 
     else:
         found = approved_only(multi_search(client, queries))
         sources, refs = split_sources(found)
-        sources = expand_articles(client, sources[: _source_cap(queries)], max_articles=4)
+        sources = expand_articles(client, sources[: _source_cap(queries)], max_articles=8)
         sources = sources + approved_only(previous_versions(client, sources))
     sources = approved_only(sources)
     if not sources:
@@ -442,6 +442,16 @@ def answer_rag(client: Client, question: str, history: list[dict], as_of: str | 
     return Answer(content=answer_text, route="rag", citations=cited, llm=result, meta=meta)
 
 
+_AMOUNT_Q = re.compile(
+    r"\d[\d,]*\s*(?:만\s*)?원.*(?:얼마|돌려받|받아|받나|받을|지급액|환급)|(?:얼마|돌려받|지급액).*\d[\d,]*\s*(?:만\s*)?원"
+)
+
+
+def _asks_amount(question: str) -> bool:
+    """가상 금액으로 지급액을 묻는 질문인지 본다 (예: '도수치료 10만원이면 얼마 받아?')."""
+    return bool(_AMOUNT_Q.search(question))
+
+
 _RETRYABLE = ("calculation_failed", "verification_failed")
 
 
@@ -458,7 +468,8 @@ def _retry_feedback(failed: Answer) -> str:
         if c.get("status") in ("fabricated_number", "judge_unsupported"):
             lines.append(f"- 막힌 문장: {c.get('text', '')[:160]} → {c.get('detail', '')[:160]}")
     lines.append(
-        "근거로 확인되지 않는 내용은 빼고, 그래도 답할 수 없으면 insufficient=true로 답하세요."
+        "근거로 확인되지 않는 문장만 빼고, 질문의 나머지는 근거로 답하세요. "
+        "질문이 금액을 물었으면 calculations에 재료를 적고 {C1.지급액} 자리로 계산 결과를 답하세요."
     )
     return "\n".join(lines)
 
@@ -507,6 +518,9 @@ def _check_draft(
             }
             for c in calcs.values()
         ]
+    if not calcs and _asks_amount(question) and not unfilled:
+        # 금액을 물었는데 계산 없이 한도·횟수만 답한 초안 (실측 5회 중 2회) → 다시 쓰게 한다
+        unfilled = ["계산 없음"]
     if unfilled:
         return Answer(
             content=VERIFY_FAILED_TEXT,
@@ -518,7 +532,7 @@ def _check_draft(
                 **base_meta,
                 "reason": "calculation_failed",
                 "calc_errors": [f"{c.cid}: {c.error}" for c in calcs.values() if c.error]
-                or ["계산 재료(calculations)가 없음"],
+                or ["계산 재료(calculations)가 없음: 금액을 물었는데 계산하지 않음"],
                 "raw": json.dumps(data, ensure_ascii=False)[:500],
                 "refusal_kind": "verification_failed",
             },
@@ -565,9 +579,9 @@ def _draft_citations(answer_text: str, sources: list[Hit], limit: int = 3) -> li
 
 def _insufficient(result: LLMResult | None, meta: dict) -> Answer:
     """근거 부족 거절 답을 만든다 (약관 원문 근거가 없거나 사내 자료에만 있을 때)."""
-    internal_only = meta.get("reason") in ("no_terms_hits", "reference_only") or (
-        meta.get("reason") == "insufficient" and meta.get("reference_docs_used")
-    )
+    # 실측: 약관 근거가 있는데 LLM이 insufficient로 물러난 경우까지 '사내 기준일 수 있다'고 안내해 오해를 줌
+    # → 약관 근거가 아예 없거나 사내 자료 언급만 남은 경우에만 담당 부서 안내를 쓴다
+    internal_only = meta.get("reason") in ("no_terms_hits", "reference_only")
     return Answer(
         content=INSUFFICIENT_INTERNAL_TEXT if internal_only else INSUFFICIENT_TEXT,
         route="rag",

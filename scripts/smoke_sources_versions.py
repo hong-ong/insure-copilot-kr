@@ -47,6 +47,8 @@ def main() -> int:
         print("  답:", a.content.replace("\n", "\n      "))
         print("  출처:", json.dumps(cites, ensure_ascii=False))
         for key in (
+            "retried_after",
+            "retrieved",
             "search_queries",
             "periods",
             "calculations",
