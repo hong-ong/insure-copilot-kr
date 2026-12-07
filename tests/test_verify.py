@@ -149,3 +149,14 @@ def test_boilerplate_sentences_are_not_sent_to_judge(monkeypatch):
     )
     r = check(a, use_judge=True)
     assert r.passed and seen["n"] == 1 and r.faithfulness == 1.0
+
+
+def test_disclaimer_variants_are_boilerplate():
+    for t in [
+        "특정 고객의 구체적인 지급 금액은 심사로 확정되므로 안내가 어렵습니다 [S1].",
+        "지급 여부는 보상 심사를 거쳐 결정됩니다 [S1].",
+    ]:
+        assert not verify._judgeable(verify.split_claims(t)[0])
+    assert verify._judgeable(
+        verify.split_claims("도수치료는 심사를 거쳐 결정되며 한도는 300만원입니다 [S1].")[0]
+    )
