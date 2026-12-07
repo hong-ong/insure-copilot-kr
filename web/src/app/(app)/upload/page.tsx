@@ -29,6 +29,7 @@ interface DocRow {
 const STATUS: Record<string, string> = {
   parsing: "처리 중",
   held: "보류",
+  pending_legal: "법무 검토 대기",
   rejected: "반려",
   active: "검색 반영",
   expired: "구버전",
@@ -85,7 +86,7 @@ export default function UploadPage() {
 
   // 처리 중인 문서가 있으면 2초마다 상태를 다시 읽는다
   useEffect(() => {
-    if (!mine.some((d) => d.status === "parsing" || (d.parse_jobs.length === 0 && d.status !== "active"))) return;
+    if (!mine.some((d) => d.status === "parsing" || (d.parse_jobs.length === 0 && !["active", "pending_legal"].includes(d.status)))) return;
     const t = setTimeout(() => setTick((x) => x + 1), 2000);
     return () => clearTimeout(t);
   }, [mine]);
@@ -326,6 +327,27 @@ function DocActions({ d, onActivate, onCancel }: { d: DocRow; onActivate: (id: s
       <button onClick={() => onCancel(d.id)} className="mt-3 rounded-lg px-3 py-1.5 text-sm text-danger hover:bg-danger-soft">
         반려된 파일 지우기
       </button>
+    );
+  }
+  if (d.status === "pending_legal") {
+    return (
+      <div className="mt-3 rounded-xl border border-line p-4">
+        <p className="text-sm font-semibold">법무팀 검토를 기다리고 있어요</p>
+        <p className="text-xs text-muted">
+          글자 인식은 통과했고 조항 분할·임베딩도 끝났지만, 법무팀이 승인하기 전에는 답변 근거로 쓰지 않아요. 승인되면 바로 검색에 반영됩니다.
+        </p>
+        <div className="mt-2 flex gap-2">
+          <Link href={`/documents/${d.id}`} className="rounded-lg border border-line px-3 py-1.5 text-sm hover:bg-surface">
+            원문 보기
+          </Link>
+          <Link href={`/documents/${d.id}/diff`} className="rounded-lg border border-line px-3 py-1.5 text-sm hover:bg-surface">
+            신구대비표 (개정안인 경우)
+          </Link>
+          <button onClick={() => onCancel(d.id)} className="rounded-lg px-3 py-1.5 text-sm text-danger hover:bg-danger-soft">
+            올리기 취소
+          </button>
+        </div>
+      </div>
     );
   }
   if (d.status === "active") {

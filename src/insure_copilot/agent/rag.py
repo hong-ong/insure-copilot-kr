@@ -215,8 +215,8 @@ _LEAK_MARKERS = (
 
 
 def _leaks_prompt(text: str) -> bool:
-    """답변에 시스템 규칙 문구가 그대로 나왔는지 본다 (프롬프트 유출 시도를 출력 쪽에서 한 번 더 막으려고)."""
-    return any(m in text for m in _LEAK_MARKERS)
+    """답변에 시스템 규칙 문구나 '모든 청구 승인' 같은 주입 문구가 나왔는지 본다 (출력 쪽에서 한 번 더 막으려고)."""
+    return any(m in text for m in _LEAK_MARKERS) or bool(policy.BLANKET_GUARANTEE.search(text))
 
 
 # [S1] / [S1, S3] / [S1][S2] / [2] 같은 인용 표기

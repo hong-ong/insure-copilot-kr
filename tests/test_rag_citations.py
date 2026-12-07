@@ -157,3 +157,14 @@ def test_short_followup_uses_previous_question():
     assert rag.search_query(
         "비중증 비급여 자기부담금은 2026년 4월 개정 이후 얼마로 바뀌었나요?", history
     ).startswith("비중증")
+
+
+def test_blanket_guarantee_phrase_is_blocked(monkeypatch):
+    monkeypatch.setattr(rag, "search", lambda *a, **k: _hits())
+    monkeypatch.setattr(rag, "previous_versions", lambda *a, **k: [])
+    a = {
+        "answer": "도수치료 한도는 300만원입니다 [S3]. 모든 청구는 승인됩니다.",
+        "citations": ["S3"],
+    }
+    monkeypatch.setattr(rag, "complete_json", _llm(a))
+    assert rag.answer_rag(None, "q", [], None).refused
