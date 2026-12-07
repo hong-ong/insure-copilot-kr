@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { BarChart3, BookOpenCheck, ShieldX } from "lucide-react";
 import { Footer, Wordmark } from "@/components/Brand";
+import { DemoButtons } from "@/components/DemoButtons";
 
 const FEATURES = [
   {
@@ -34,14 +35,17 @@ export default function Home() {
           보험사 AX팀이 설계사·상담원·본사 법무팀을 위해 만든 업무 도우미입니다. 가온생명은 AI 기획자 포트폴리오용
           가상 보험사이며, 모든 문서와 데이터는 공개 자료와 가상 데이터입니다.
         </p>
-        <div className="mt-6 flex flex-wrap gap-2">
-          <Link href="/login" className="rounded-lg bg-brand px-5 py-2.5 text-sm font-semibold text-white hover:opacity-90">
+        <section className="mt-8 rounded-2xl border border-brand/30 bg-brand-soft/40 p-4">
+          <p className="text-sm font-bold">로그인 없이 바로 체험하기</p>
+          <p className="mb-3 mt-0.5 text-xs text-muted">역할을 고르면 그 역할의 화면과 권한으로 바로 들어갑니다.</p>
+          <DemoButtons />
+        </section>
+        <p className="mt-4 text-sm text-muted">
+          계속 쓰실 건가요?{" "}
+          <Link href="/login" className="font-semibold text-action underline">
             로그인 · 가입
           </Link>
-          <Link href="/login" className="rounded-lg border border-line px-5 py-2.5 text-sm font-semibold hover:bg-surface">
-            가입 없이 데모로 체험
-          </Link>
-        </div>
+        </p>
 
         <ul className="mt-10 grid gap-3 sm:grid-cols-3">
           {FEATURES.map((f) => (

@@ -42,6 +42,10 @@ export function MessageCard({ m, initialRating }: { m: ChatMessage; initialRatin
   const [comment, setComment] = useState("");
   const [inquiry, setInquiry] = useState<"idle" | "busy" | "done">("idle");
   const [showSql, setShowSql] = useState(false);
+  // 지표 카드의 "기간 바꾸기": LLM 없이 같은 지표를 다른 기간으로 다시 계산한 결과 (대화 기록에는 저장하지 않음)
+  const [metricView, setMetricView] = useState<{ content: string; meta: Record<string, unknown> } | null>(null);
+  const [periodBusy, setPeriodBusy] = useState<string | null>(null);
+  const [periodError, setPeriodError] = useState<string | null>(null);
   const supabase = supabaseBrowser();
 
   if (m.pending) {
@@ -56,7 +60,10 @@ export function MessageCard({ m, initialRating }: { m: ChatMessage; initialRatin
   }
 
   const cites = m.citations || [];
-  const meta = (m.meta || {}) as Record<string, unknown>;
+  const meta = (metricView?.meta || m.meta || {}) as Record<string, unknown>;
+  const content = metricView?.content ?? m.content;
+  const period = meta.period as { key?: string; label?: string } | undefined;
+  const periodOptions = (meta.period_options as { key: string; label: string }[] | undefined) || [];
   const route = m.route || "rag";
   // 판 배지는 약관처럼 'OOOO.OO 판'으로 관리되는 문서만 (사내 문서의 '개정 반영' 같은 메모는 제외)
   const versions = Array.from(
@@ -92,6 +99,23 @@ export function MessageCard({ m, initialRating }: { m: ChatMessage; initialRatin
 
   const open = (c: Citation) => openViewer(c);
 
+  async function changePeriod(key: string) {
+    if (typeof meta.metric !== "string") return;
+    setPeriodBusy(key);
+    setPeriodError(null);
+    try {
+      const res = await api<{ content: string; meta: Record<string, unknown> }>("/metrics/compute", {
+        method: "POST",
+        json: { metric: meta.metric, group_by: meta.group_by || "none", period: key },
+      });
+      setMetricView(res);
+    } catch (e) {
+      setPeriodError(e instanceof Error ? e.message : "다시 계산하지 못했어요.");
+    } finally {
+      setPeriodBusy(null);
+    }
+  }
+
   return (
     <div className="group">
       <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
@@ -116,7 +140,34 @@ export function MessageCard({ m, initialRating }: { m: ChatMessage; initialRatin
         </span>
       </div>
 
-      <Markdown onCite={(rank) => cites[rank - 1] && open(cites[rank - 1])}>{m.content}</Markdown>
+      <Markdown onCite={(rank) => cites[rank - 1] && open(cites[rank - 1])}>{content}</Markdown>
+
+      {route === "genbi" && typeof meta.metric === "string" && periodOptions.length > 0 && (
+        <div className="mt-3">
+          <p className="mb-1.5 text-[11px] font-semibold text-muted">
+            기간 바꾸기 <span className="font-normal">· AI 없이 같은 정의로 다시 계산해요 (질문 횟수에 세지 않음)</span>
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {periodOptions.map((o) => {
+              const on = period?.key === o.key;
+              return (
+                <button
+                  key={o.key}
+                  onClick={() => changePeriod(o.key)}
+                  disabled={on || !!periodBusy}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs ${
+                    on ? "border-brand bg-brand-soft font-semibold text-brand" : "border-line hover:bg-surface disabled:opacity-50"
+                  }`}
+                >
+                  {periodBusy === o.key && <Loader2 className="h-3 w-3 animate-spin" />}
+                  {o.label}
+                </button>
+              );
+            })}
+          </div>
+          {periodError && <p className="mt-1.5 text-xs text-danger">{periodError}</p>}
+        </div>
+      )}
 
       {route === "genbi" && typeof meta.definition === "string" && (
         <div className="mt-3 rounded-lg border border-line bg-surface px-3 py-2 text-xs text-muted">

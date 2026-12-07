@@ -155,9 +155,10 @@ body {
   background: var(--surface);
 }
 .prose-gaon blockquote {
-  border-left: 3px solid var(--line);
-  padding-left: 0.8em;
-  color: var(--muted);
+  border-left: 3px solid var(--warning);
+  background: var(--warning-soft);
+  border-radius: 0 8px 8px 0;
+  padding: 0.3em 0.8em;
   margin: 0.5em 0;
 }
 .prose-gaon code {

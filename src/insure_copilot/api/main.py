@@ -29,6 +29,7 @@ from insure_copilot.api.deps import (
     require_role_write,
 )
 from insure_copilot.config import settings
+from insure_copilot.genbi.engine import compute_metric
 from insure_copilot.ingest import pipeline
 from insure_copilot.ingest.masking import mask
 from insure_copilot.meetings import summarize as meeting_ai
@@ -149,6 +150,23 @@ def chat(body: ChatRequest, ctx: UserContext = Depends(current_user)) -> dict:
         ) from e
     except PermissionError as e:
         raise HTTPException(403, str(e)) from e
+
+
+class MetricCompute(BaseModel):
+    metric: str = Field(min_length=1, max_length=60)
+    group_by: str = "none"
+    period: str = Field(default="recent_3m", max_length=20)
+
+
+@app.post("/metrics/compute")
+def metrics_compute(body: MetricCompute, ctx: UserContext = Depends(current_user)) -> dict:
+    """지표 카드의 기간 바꾸기 요청을 LLM 없이 다시 계산하고, 권한은 요청자 프로필로 다시 적용한다."""
+    # 지표 카드의 "기간 바꾸기" 버튼용. LLM을 부르지 않고 정의된 SQL만 다시 돌리므로 데모 질문 한도에 세지 않는다.
+    # 권한(scope)은 요청한 사람의 프로필로 다시 계산한다 → 화면에서 값을 바꿔 보내도 남의 실적은 안 나온다.
+    result = compute_metric(body.metric, ctx.profile, group_by=body.group_by, period=body.period)
+    if not result.ok:
+        raise HTTPException(400, result.content)
+    return {"content": result.content, "meta": result.meta}
 
 
 # ───────────────────────── 파일 업로드 ─────────────────────────

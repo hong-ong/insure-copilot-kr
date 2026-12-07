@@ -1,4 +1,4 @@
-// 상단 바: 모바일 메뉴 버튼, 데모 배너(가입 유도), 역할 배지, 알림.
+// 상단 바: 모바일 메뉴 버튼, 데모 배너(남은 질문·역할 바꾸기·새로 시작·가입), 역할 배지, 알림.
 "use client";
 
 import Link from "next/link";
@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { Bell, Menu } from "lucide-react";
 import { useApp } from "@/components/app/AppContext";
 import { supabaseBrowser } from "@/lib/supabase/client";
+import { DEMO_ROLES, startFreshDemo, switchDemoRole, type DemoRole } from "@/lib/demo";
 import { ROLE_LABEL } from "@/lib/types";
 
 interface Noti {
@@ -19,7 +20,8 @@ interface Noti {
 
 export function Topbar() {
   const router = useRouter();
-  const { profile, demo, setSidebarOpen } = useApp();
+  const { profile, demo, setSidebarOpen, refreshMe } = useApp();
+  const [roleBusy, setRoleBusy] = useState<DemoRole | null>(null);
   const [notis, setNotis] = useState<Noti[]>([]);
   const [open, setOpen] = useState(false);
   const supabase = supabaseBrowser();
@@ -42,6 +44,28 @@ export function Topbar() {
     router.replace("/login?mode=signup");
   }
 
+  async function changeDemoRole(role: DemoRole) {
+    setRoleBusy(role);
+    try {
+      await switchDemoRole(role);
+      await refreshMe();
+      router.replace("/chat");
+    } finally {
+      setRoleBusy(null);
+    }
+  }
+
+  async function restartDemo() {
+    if (!profile) return;
+    setRoleBusy(profile.role as DemoRole);
+    try {
+      await startFreshDemo(profile.role as DemoRole);
+      window.location.href = "/chat"; // 새 계정으로 앱 상태(대화 목록 등)를 처음부터 다시 읽는다
+    } catch {
+      setRoleBusy(null);
+    }
+  }
+
   async function openNoti(n: Noti) {
     setOpen(false);
     if (!n.read_at) {
@@ -54,17 +78,35 @@ export function Topbar() {
   return (
     <div className="shrink-0">
       {profile?.is_demo && (
-        <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 bg-brand px-4 py-2 text-center text-xs text-white">
+        <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 bg-brand px-4 py-2 text-center text-xs text-white">
           <span>
-            데모 계정은 일부 기능만 사용할 수 있어요. 가입하면 파일 업로드·회의록·검색 기록 저장을 모두 쓸 수 있습니다.
+            데모 체험 중
             {demo && (
-              <b className="ml-1">
-                (오늘 질문 {demo.used}/{demo.limit}회)
+              <b className={`ml-1 ${demo.limit - demo.used <= 3 ? "rounded bg-warning px-1.5 py-0.5" : ""}`}>
+                오늘 남은 질문 {Math.max(demo.limit - demo.used, 0)}/{demo.limit}회
               </b>
             )}
           </span>
+          <span className="inline-flex items-center gap-1">
+            역할
+            {DEMO_ROLES.map((d) => (
+              <button
+                key={d.role}
+                onClick={() => changeDemoRole(d.role)}
+                disabled={!!roleBusy || profile.role === d.role}
+                className={`rounded-full px-2 py-0.5 ${
+                  profile.role === d.role ? "bg-white font-semibold text-brand" : "bg-white/15 hover:bg-white/25"
+                }`}
+              >
+                {d.short}
+              </button>
+            ))}
+          </span>
+          <button onClick={restartDemo} disabled={!!roleBusy} className="underline underline-offset-2 opacity-90 hover:opacity-100">
+            기록 비우고 새로 시작
+          </button>
           <button onClick={signupFromDemo} className="rounded-full bg-accent px-3 py-0.5 font-semibold text-white hover:brightness-105">
-            3초 만에 가입하기 →
+            가입하기 →
           </button>
         </div>
       )}
