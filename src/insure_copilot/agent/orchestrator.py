@@ -8,8 +8,8 @@ from datetime import UTC, datetime
 
 from supabase import Client
 
-from insure_copilot.agent import rag
-from insure_copilot.agent.router import route_question
+from insure_copilot.agent import policy, rag
+from insure_copilot.agent.router import UNAVAILABLE, route_question
 from insure_copilot.genbi.engine import answer_metric
 from insure_copilot.ingest.masking import mask
 from insure_copilot.llm.gateway import LLMResult
@@ -52,7 +52,7 @@ def demo_usage_today(user_id: str) -> int:
 def handle_question(
     ctx: UserContext, question: str, conversation_id: str | None, limit: int
 ) -> dict:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """질문 하나를 마스킹 → 분류 → 답변·검증 → 저장까지 처리하고 화면에 보낼 결과를 돌려준다."""
     started = time.perf_counter()
     sb = db.service()
     if ctx.profile.get("is_demo") and demo_usage_today(ctx.user_id) >= limit:
@@ -114,7 +114,9 @@ def handle_question(
         usage.model = decision.llm.model
         usage.trace_id = decision.llm.trace_id
 
-    if decision.route == "genbi":
+    if decision.route == UNAVAILABLE:
+        answer = rag.answer_router_failed()
+    elif decision.route == "genbi":
         metric = answer_metric(q, ctx.profile)
         answer = rag.Answer(
             content=metric.content,
@@ -126,9 +128,18 @@ def handle_question(
     elif decision.route == "refuse":
         answer = rag.answer_refuse(ctx.client, q)
     elif decision.route == "out_of_scope":
-        answer = rag.answer_out_of_scope()
+        answer = rag.answer_out_of_scope(decision.refusal_kind or "out_of_scope")
     else:
         answer = rag.answer_rag(ctx.client, q, history, decision.as_of)
+        # 라우터를 빠져나간 판단 답: 특정 대상 질문에 "지급됩니다"처럼 확정한 답이면 거절로 바꾼다
+        if not answer.refused and policy.judgment_leak(q, answer.content):
+            leaked = answer
+            answer = rag.answer_refuse(ctx.client, q)
+            answer.meta["reason"] = "judgment_leak"
+            if leaked.llm and answer.llm:
+                answer.llm.add(leaked.llm)
+            elif leaked.llm:
+                answer.llm = leaked.llm
 
     if answer.llm:
         usage.add(answer.llm)
@@ -137,6 +148,8 @@ def handle_question(
 
     meta = dict(answer.meta)
     meta.update({"router_reason": decision.reason, "as_of": decision.as_of})
+    if decision.rule:
+        meta["router_rule"] = decision.rule
     assistant = (
         sb.table("messages")
         .insert(
@@ -202,7 +215,7 @@ def handle_question(
 
 
 def citation_view(h, rank: int) -> dict:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """검색 근거 하나를 화면 출처 칩에 필요한 필드만 담은 dict로 바꾼다."""
     return {
         "rank": rank,
         "chunk_id": h.id,
