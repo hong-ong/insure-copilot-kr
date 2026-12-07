@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from supabase import Client
@@ -129,6 +130,68 @@ def _chunk_hits(client: Client, docs: list[dict], keys: list[str]) -> list[Hit]:
             )
         )
     return out
+
+
+# 항 단위 조각의 키: "제6조-3", "특약1-제6조-3#2" → 조 키 "제6조" / "특약1-제6조"
+_PARAGRAPH_KEY = re.compile(r"^(.*제\d+조(?:의\d+)?)-\d+")
+
+
+def article_key(chunk_key: str) -> str | None:
+    """항 단위 조각 키에서 조 키를 뽑는다 (항이 아닌 조각이면 None)."""
+    m = _PARAGRAPH_KEY.match(chunk_key or "")
+    return m.group(1) if m else None
+
+
+def expand_articles(client: Client, hits: list[Hit], max_articles: int = 6) -> list[Hit]:
+    """검색된 항과 같은 조의 다른 항을 붙인다 (제6조③만 찾고 비율이 적힌 제6조②를 놓치는 일을 막으려고)."""
+    # 실측 2026-12-07: "도수치료 자기부담금 몇 %야?"에 제6조③(최소 금액)만 잡히고 ②(30%·50%)가 빠져
+    # 약관 근거로는 비율을 말할 수 없었다. 조항은 항 단위로 잘려 있으니, 찾은 항의 '형제 항'을 함께 넘긴다.
+    out: list[Hit] = []
+    seen = {h.id for h in hits}
+    done: set[tuple[str, str]] = set()
+    for h in hits:
+        out.append(h)
+        base = article_key(h.chunk_key)
+        if not base or (h.document_id, base) in done or len(done) >= max_articles:
+            continue
+        done.add((h.document_id, base))
+        rows = (
+            client.table("chunks")
+            .select("id, chunk_key")
+            .eq("document_id", h.document_id)
+            .like("chunk_key", f"{base}-%")
+            .execute()
+            .data
+            or []
+        )
+        keys = [
+            r["chunk_key"]
+            for r in rows
+            if r["id"] not in seen and article_key(r["chunk_key"]) == base
+        ]
+        if not keys:
+            continue
+        doc = {
+            "id": h.document_id,
+            "title": h.title,
+            "version_label": h.version_label,
+            "version_group_id": h.version_group_id,
+            "effective_from": h.effective_from,
+            "effective_to": h.effective_to,
+            "status": h.doc_status,
+            "doc_type": h.doc_type,
+        }
+        siblings = sorted(_chunk_hits(client, [doc], keys), key=lambda x: _para_order(x.chunk_key))
+        for sib in siblings:
+            seen.add(sib.id)
+            out.append(sib)
+    return out
+
+
+def _para_order(chunk_key: str) -> tuple[int, str]:
+    """같은 조 안에서 항 번호 순서로 정렬하기 위한 키."""
+    m = re.search(r"-(\d+)", chunk_key[len(article_key(chunk_key) or "") :])
+    return (int(m.group(1)) if m else 0, chunk_key)
 
 
 @dataclass

@@ -397,3 +397,39 @@ def test_unfilled_calculation_blocks_answer(monkeypatch):
     monkeypatch.setattr(rag, "complete_json", _llm(ans))
     out = rag.answer_rag(None, "도수치료 10만원이면 얼마?", [], None)
     assert out.refused and out.meta["reason"] == "calculation_failed"
+
+
+# ───────────── 같은 조의 다른 항 붙이기 (실측에서 제6조② 누락) ─────────────
+
+
+def test_sibling_paragraphs_of_retrieved_article_are_added():
+    from insure_copilot.retrieval.search import article_key, expand_articles
+
+    db = FakeDB()
+    db.tables["chunks"] = [
+        {
+            "id": f"p{i}",
+            "document_id": "new",
+            "chunk_key": f"제6조-{i}",
+            "heading": f"제6조 {i}항",
+            "part": "본문",
+            "page": 1,
+            "text": f"항 {i}",
+        }
+        for i in (1, 2, 3)
+    ] + [
+        {
+            "id": "x",
+            "document_id": "new",
+            "chunk_key": "제60조-1",
+            "heading": "제60조",
+            "part": "본문",
+            "page": 1,
+            "text": "다른 조",
+        },
+    ]
+    hit3 = dataclasses.replace(make_hit(3, "항 3"), id="p3", document_id="new", chunk_key="제6조-3")
+    out = expand_articles(db, [hit3])
+    assert [h.chunk_key for h in out] == ["제6조-3", "제6조-1", "제6조-2"]
+    assert all(h.version_label == "2026.04 판" and h.doc_type == "terms" for h in out)
+    assert article_key("특약1-제6조-3#2") == "특약1-제6조" and article_key("제1조") is None

@@ -79,6 +79,13 @@ class _Query:
         self.filters.append(lambda r: r.get(k) in vs)
         return self
 
+    def like(self, k, pattern):
+        import fnmatch
+
+        glob = pattern.replace("%", "*").replace("_", "?")
+        self.filters.append(lambda r: fnmatch.fnmatchcase(str(r.get(k) or ""), glob))
+        return self
+
     def order(self, *_a, **_k):
         return self
 

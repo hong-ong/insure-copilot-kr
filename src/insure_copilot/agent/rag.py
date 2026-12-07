@@ -16,6 +16,7 @@ from insure_copilot.llm.gateway import LLMResult, complete_json
 from insure_copilot.retrieval.search import (
     Hit,
     PeriodVersions,
+    expand_articles,
     previous_versions,
     rrf_merge,
     search,
@@ -311,7 +312,7 @@ def answer_rag(client: Client, question: str, history: list[dict], as_of: str | 
     if periods:
         found = approved_only(multi_search(client, queries, include_expired=True))
         found_sources, refs = split_sources(found)
-        found_sources = found_sources[: _source_cap(queries)]
+        found_sources = expand_articles(client, found_sources[: _source_cap(queries)])
         pvs = versions_for_periods(client, found_sources, periods)
         if not any(pv.hits for pv in pvs):
             if not found_sources:
@@ -326,7 +327,7 @@ def answer_rag(client: Client, question: str, history: list[dict], as_of: str | 
     else:
         found = approved_only(multi_search(client, queries))
         sources, refs = split_sources(found)
-        sources = sources[: _source_cap(queries)]
+        sources = expand_articles(client, sources[: _source_cap(queries)])
         sources = sources + approved_only(previous_versions(client, sources))
     sources = approved_only(sources)
     if not sources:
@@ -353,6 +354,8 @@ def answer_rag(client: Client, question: str, history: list[dict], as_of: str | 
         result.add(expand_llm)
     answer_text = re.sub(r"\s*\[규칙\s*\d+\]", "", (data.get("answer") or "")).strip()
     base_meta: dict = {"injection_flagged_lines": flagged} if flagged else {}
+    # LLM에 넘긴 약관 근거 목록 (평가에서 Recall@k를 재는 재료. 사내 문서는 넣지 않는다)
+    base_meta["retrieved"] = [h.label for h in sources]
     if len(queries) > 1:
         base_meta["search_queries"] = queries
     if refs:

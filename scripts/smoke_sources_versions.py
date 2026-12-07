@@ -32,7 +32,11 @@ def main() -> int:
         if d.route != "rag":
             print(f"\n■ {q}\n  route={d.route} (rag 아님, 건너뜀)")
             continue
-        a = rag.answer_rag(client, q, [], d.as_of)
+        try:
+            a = rag.answer_rag(client, q, [], d.as_of)
+        except Exception as e:  # 모델 과부하(503) 등: 다음 질문으로 넘어간다
+            print(f"\n■ {q}\n  오류: {str(e)[:200]}")
+            continue
         cites = [(h.doc_type, h.title, h.heading, h.version_label) for h in a.citations]
         leaked += sum(1 for c in cites if c[0] != "terms")
         m = a.meta
