@@ -160,7 +160,7 @@ class MetricCompute(BaseModel):
 
 @app.post("/metrics/compute")
 def metrics_compute(body: MetricCompute, ctx: UserContext = Depends(current_user)) -> dict:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """지표 카드의 기간 바꾸기 요청을 LLM 없이 다시 계산하고, 권한은 요청자 프로필로 다시 적용한다."""
     # 지표 카드의 "기간 바꾸기" 버튼용. LLM을 부르지 않고 정의된 SQL만 다시 돌리므로 데모 질문 한도에 세지 않는다.
     # 권한(scope)은 요청한 사람의 프로필로 다시 계산한다 → 화면에서 값을 바꿔 보내도 남의 실적은 안 나온다.
     result = compute_metric(body.metric, ctx.profile, group_by=body.group_by, period=body.period)

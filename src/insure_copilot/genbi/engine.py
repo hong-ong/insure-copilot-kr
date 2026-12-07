@@ -94,23 +94,23 @@ OTHERS_RE = re.compile(r"다른\s*설계사|동료|남의|타\s*설계사")
 
 @lru_cache(maxsize=1)
 def _catalog_file() -> dict:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """metrics.yaml을 한 번만 읽어 두어 질문마다 파일을 다시 열지 않게 한다."""
     return yaml.safe_load(METRICS_PATH.read_text(encoding="utf-8"))
 
 
 def load_metrics() -> dict:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """지표 카탈로그(key → 정의·SQL)를 돌려줘 LLM 선택지와 계산 템플릿이 같은 출처를 쓰게 한다."""
     return _catalog_file()["metrics"]
 
 
 def min_base_for(metric: dict) -> int:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """지표별 표본 기준(없으면 파일 공통값 30)을 돌려줘 표본 부족 경고의 문턱으로 쓴다."""
     return int(metric.get("min_base") or _catalog_file().get("min_base") or 30)
 
 
 @lru_cache(maxsize=1)
 def _connect() -> duckdb.DuckDBPyConnection:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """가상 데이터 마트(DuckDB)에 읽기 전용으로 연결하고, 파일이 없으면 고정 시드로 새로 만든다."""
     path = Path(settings.mart_path)
     if not path.exists():
         from insure_copilot.genbi.mart import build_mart
@@ -130,7 +130,7 @@ class MetricAnswer:
 
 
 def scope_for(profile: dict) -> tuple[str, str, bool]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """역할에 따라 SQL 권한 필터·범위 이름·설계사별 상세 허용 여부를 정해 행 단위 권한을 코드로 강제한다."""
     # 행 단위 권한: 설계사 = 본인 실적만 / 본사(법무·AX) = 전사 + 설계사별 상세 / 그 외 팀원 = 전사 집계(개인별 상세 불가)
     if profile.get("role") == "agent":
         code = re.sub(r"[^A-Za-z0-9]", "", profile.get("agent_code") or "A0001")
@@ -141,7 +141,7 @@ def scope_for(profile: dict) -> tuple[str, str, bool]:
 
 
 def wilson_interval(rate_pct: float, n: int, z: float = 1.96) -> tuple[float, float]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """비율과 표본 수로 95% 신뢰구간을 계산해 작은 표본의 값이 얼마나 흔들릴 수 있는지 보여 준다."""
     # 윌슨 신뢰구간: 표본이 작거나 비율이 0%·100%에 붙어 있어도 0~100% 밖으로 나가지 않는 비율 구간
     if n <= 0:
         return 0.0, 100.0
@@ -153,7 +153,7 @@ def wilson_interval(rate_pct: float, n: int, z: float = 1.96) -> tuple[float, fl
 
 
 def keyword_selection(question: str) -> dict:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """LLM이 실패해도 대표 질문이 처리되도록 키워드로 지표·기간·차원을 고른다."""
     metric = next((k for k, pat in METRIC_KEYWORDS if re.search(pat, question)), None)
     period = next((k for k, pat in PERIOD_KEYWORDS if re.search(pat, question)), DEFAULT_PERIOD)
     group_by = "none"
@@ -169,7 +169,7 @@ def keyword_selection(question: str) -> dict:
 
 
 def select_metric(question: str) -> tuple[dict, LLMResult | None]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """LLM에게 지표·차원·기간 종류·대상만 고르게 하고, 실패하면 키워드 규칙으로 대신한다."""
     metrics = load_metrics()
     catalog = "\n".join(
         f"- {k}: {m['label']} — {m['definition']} (허용 차원: {', '.join(m['allowed_dims'])})"
@@ -198,7 +198,7 @@ def select_metric(question: str) -> tuple[dict, LLMResult | None]:
 def permission_notice(
     question: str, profile: dict, subject: str | None, group_by: str
 ) -> str | None:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """권한 밖 대상(순위·다른 설계사)을 물었는지 감지해, 조용히 거르지 않고 "권한 없음"을 알릴 문구를 만든다."""
     role = profile.get("role")
     asks_ranking = subject == "ranking" or bool(RANKING_RE.search(question))
     own = profile.get("agent_code")
@@ -235,7 +235,7 @@ def compute_metric(
     llm: LLMResult | None = None,
     selection: dict | None = None,
 ) -> MetricAnswer:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """정해진 지표를 기간·차원·권한에 맞춰 정의된 SQL로 계산하고, 표본·권한·기간 안내를 붙여 답을 만든다."""
     metrics = load_metrics()
     if key not in metrics:
         names = ", ".join(m["label"] for m in metrics.values())
@@ -366,7 +366,7 @@ def compute_metric(
 
 
 def answer_metric(question: str, profile: dict, today: date | None = None) -> MetricAnswer:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """자연어 지표 질문을 LLM 선택 → 코드 계산 순서로 처리해, 숫자는 항상 정의된 SQL에서만 나오게 한다."""
     choice, result = select_metric(question)
     return compute_metric(
         choice.get("metric") or "",

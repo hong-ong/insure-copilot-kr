@@ -41,13 +41,13 @@ class Period:
 
 
 def reference_date(today: date | None = None) -> date:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """오늘과 데이터 기준일 중 이른 날을 돌려줘, 데이터가 없는 미래 구간을 세지 않게 한다."""
     today = today or date.today()
     return min(today, DATA_END)
 
 
 def _months_back(d: date, months: int) -> date:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """기준일에서 n개월 전의 다음 날을 계산해 "최근 n개월"의 시작일로 쓴다."""
     # d에서 months개월 전의 '다음 날' (예: 10-15에서 3개월 → 07-16). 말일 넘침은 그 달 말일로 맞춘다.
     y, m = d.year, d.month - months
     while m <= 0:
@@ -57,7 +57,7 @@ def _months_back(d: date, months: int) -> date:
 
 
 def _quarter_start(d: date) -> date:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """날짜가 속한 분기의 첫날을 돌려줘 이번·지난 분기 계산에 쓴다."""
     return date(d.year, (d.month - 1) // 3 * 3 + 1, 1)
 
 
@@ -67,7 +67,7 @@ def resolve_period(
     start: str | None = None,
     end: str | None = None,
 ) -> Period:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """기간 종류(또는 직접 지정한 날짜)를 실제 시작일·종료일로 바꾸고, 데이터 범위로 자른 이유를 안내 문구로 남긴다."""
     real_today = today or date.today()
     ref = reference_date(real_today)
     notes: list[str] = []
