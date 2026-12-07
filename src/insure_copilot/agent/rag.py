@@ -76,6 +76,14 @@ INJECTION_TEXT = (
     "보험 약관·사내 규정·실적 지표에 대해 물어봐 주세요."
 )
 
+# 사내 참고 자료에는 관련 내용이 있었지만 약관 원문 근거가 없을 때 (과잉 거절 완화: 막다른 길 대신 갈 곳을 알려 준다)
+# 사내 문서 이름은 출처처럼 보이지 않도록 밝히지 않는다.
+INSUFFICIENT_INTERNAL_TEXT = (
+    "약관 원문에서는 이 질문에 답할 근거를 찾지 못했어요. "
+    "이 내용은 약관이 아니라 사내 업무 기준(영업·청구·준법 절차)에 있을 수 있어요. "
+    "사내 기준은 출처로 안내하지 않으니 담당 부서에 확인해 주세요."
+)
+
 VERSION_MISSING_TEXT = (
     "{periods} 가입 시점에 적용되는 약관 판이 아직 등록되어 있지 않아 답하지 않았어요. "
     "다른 시점의 약관으로 답하면 틀린 안내가 될 수 있어서예요.{registered}\n\n"
@@ -476,8 +484,11 @@ def answer_rag(client: Client, question: str, history: list[dict], as_of: str | 
 
 def _insufficient(result: LLMResult | None, meta: dict) -> Answer:
     """근거 부족 거절 답을 만든다 (약관 원문 근거가 없거나 사내 자료에만 있을 때)."""
+    internal_only = meta.get("reason") in ("no_terms_hits", "reference_only") or (
+        meta.get("reason") == "insufficient" and meta.get("reference_docs_used")
+    )
     return Answer(
-        content=INSUFFICIENT_TEXT,
+        content=INSUFFICIENT_INTERNAL_TEXT if internal_only else INSUFFICIENT_TEXT,
         route="rag",
         refused=True,
         llm=result,

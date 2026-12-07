@@ -76,6 +76,8 @@ def test_only_internal_hits_means_insufficient(monkeypatch):
     assert out.refused and out.meta["refusal_kind"] == "insufficient"
     assert out.meta["reason"] == "no_terms_hits"
     assert out.citations == [] and not called  # LLM도 부르지 않는다
+    # 막다른 거절 대신 담당 부서 확인을 안내하되, 사내 문서 이름은 밝히지 않는다
+    assert out.content == rag.INSUFFICIENT_INTERNAL_TEXT and "가이드" not in out.content
 
 
 def test_claim_found_only_in_internal_doc_is_blocked(monkeypatch):
