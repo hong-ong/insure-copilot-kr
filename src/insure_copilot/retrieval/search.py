@@ -9,6 +9,11 @@ from supabase import Client
 from insure_copilot.config import settings
 from insure_copilot.llm.gateway import embed_query
 
+# 사용자 화면에 출처(출처 칩·인용 번호·참고 조문)로 보여 줄 수 있는 문서 종류.
+# 2026-12-07 재홍 결정: 표시 출처는 약관 원문만. 영업 가이드·FAQ·준법 체크리스트 같은 사내 문서와
+# 회의록은 답을 만들 때 '참고'만 하고, 출처로는 절대 보여 주지 않는다.
+DISPLAY_SOURCE_TYPES = ("terms",)
+
 
 @dataclass
 class Hit:
@@ -34,6 +39,11 @@ class Hit:
     def is_expired(self) -> bool:
         """TODO(재홍): 무엇을 왜 하는가 한 문장"""
         return self.doc_status == "expired"
+
+    @property
+    def is_displayable(self) -> bool:
+        """이 근거를 사용자에게 출처로 보여 줄 수 있는지 본다 (약관 원문만 출처, 사내 문서는 참고용)."""
+        return self.doc_type in DISPLAY_SOURCE_TYPES
 
     @property
     def label(self) -> str:
@@ -63,6 +73,136 @@ def search(
         or []
     )
     return [Hit(**{k_: r.get(k_) for k_ in Hit.__dataclass_fields__}) for r in rows]
+
+
+def rrf_merge(result_lists: list[list[Hit]]) -> list[Hit]:
+    """여러 검색어의 결과를 RRF(순위 역수 합)로 합친다 (다조항 질문에서 조항마다 따로 찾은 결과를 한 목록으로)."""
+    # RRF: 검색어마다 1/(60+순위)를 더한다. 여러 검색어에서 위에 나온 조각일수록 앞에 온다.
+    scores: dict[str, float] = {}
+    by_id: dict[str, Hit] = {}
+    for hits in result_lists:
+        for rank, h in enumerate(hits, 1):
+            by_id.setdefault(h.id, h)
+            scores[h.id] = scores.get(h.id, 0.0) + 1.0 / (60 + rank)
+    return [by_id[i] for i in sorted(scores, key=lambda i: -scores[i])]
+
+
+_DOC_FIELDS = (
+    "id, title, version_label, version_group_id, effective_from, effective_to, status, doc_type"
+)
+
+
+def _chunk_hits(client: Client, docs: list[dict], keys: list[str]) -> list[Hit]:
+    """문서 목록과 조항 키로 같은 조항의 본문을 가져와 Hit로 만든다 (판이 달라도 chunk_key는 같다)."""
+    if not docs or not keys:
+        return []
+    by_id = {d["id"]: d for d in docs}
+    rows = (
+        client.table("chunks")
+        .select("id, document_id, chunk_key, heading, part, page, text")
+        .in_("document_id", list(by_id))
+        .in_("chunk_key", keys)
+        .execute()
+        .data
+        or []
+    )
+    out = []
+    for r in rows:
+        d = by_id[r["document_id"]]
+        out.append(
+            Hit(
+                id=r["id"],
+                document_id=r["document_id"],
+                chunk_key=r["chunk_key"],
+                heading=r["heading"],
+                part=r["part"],
+                page=r["page"],
+                text=r["text"],
+                title=d["title"],
+                doc_type=d["doc_type"],
+                version_label=d["version_label"],
+                version_group_id=d["version_group_id"],
+                effective_from=d["effective_from"],
+                effective_to=d["effective_to"],
+                doc_status=d["status"],
+                similarity=0.0,
+            )
+        )
+    return out
+
+
+@dataclass
+class PeriodVersions:
+    """가입 시점(기간) 하나에 적용되는 약관 판과 그 판의 조항 근거, 등록된 판이 없는 구간."""
+
+    label: str
+    start: str
+    end: str
+    hits: list[Hit]
+    version_labels: list[str]
+    gap: tuple[str, str] | None  # 이 기간 가운데 적용 판이 등록되지 않은 구간 (없으면 None)
+    registered: list[
+        str
+    ]  # 같은 문서 묶음에 등록된 판 전체 ("2025.07 판(2025-07-01~)") — 안내 문구용
+
+
+def versions_for_periods(
+    client: Client, hits: list[Hit], periods: list[tuple[str, str, str]]
+) -> list[PeriodVersions]:
+    """찾은 조항마다 가입 시점에 유효했던 판의 같은 조항을 가져온다 (다른 시점의 판으로 답하지 않으려고)."""
+    # periods: (화면용 이름, 시작일, 종료일). 판의 적용기간이 그 기간과 겹치면 적용 판으로 본다.
+    terms = [h for h in hits if h.is_displayable]
+    group_ids = list({h.version_group_id for h in terms})
+    keys = list(dict.fromkeys(h.chunk_key for h in terms))
+    docs = []
+    if group_ids:
+        docs = (
+            client.table("documents")
+            .select(_DOC_FIELDS)
+            .in_("version_group_id", group_ids)
+            .in_("status", ["active", "expired"])
+            .execute()
+            .data
+            or []
+        )
+    registered = [
+        f"{d.get('version_label') or d['title']}({d.get('effective_from') or '?'}~{d.get('effective_to') or ''})"
+        for d in sorted(docs, key=lambda d: d.get("effective_from") or "")
+    ]
+    out = []
+    for label, start, end in periods:
+        picked = [
+            d
+            for d in docs
+            if (d.get("effective_from") or "0000-00-00") <= end
+            and (not d.get("effective_to") or d["effective_to"] >= start)
+        ]
+        gap = None
+        first = min((d.get("effective_from") or "0000-00-00" for d in picked), default=None)
+        if first is None:
+            gap = (start, end)
+        elif first > start:
+            gap = (start, _day_before(first))
+        picked.sort(key=lambda d: d.get("effective_from") or "")
+        out.append(
+            PeriodVersions(
+                label=label,
+                start=start,
+                end=end,
+                hits=_chunk_hits(client, picked, keys),
+                version_labels=[d.get("version_label") or d["title"] for d in picked],
+                gap=gap,
+                registered=registered,
+            )
+        )
+    return out
+
+
+def _day_before(iso: str) -> str:
+    """YYYY-MM-DD 하루 전 날짜를 돌려준다 (등록 안 된 구간의 끝을 적으려고)."""
+    from datetime import date, timedelta
+
+    return (date.fromisoformat(iso[:10]) - timedelta(days=1)).isoformat()
 
 
 def previous_versions(client: Client, hits: list[Hit]) -> list[Hit]:
