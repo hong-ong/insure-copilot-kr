@@ -358,9 +358,8 @@ def answer_rag(client: Client, question: str, history: list[dict], as_of: str | 
     data, result = complete_json(messages, trace_name="rag_answer", max_tokens=1200)
     if expand_llm:
         result.add(expand_llm)
-    answer_text = re.sub(r"\s*\[규칙\s*\d+\]", "", (data.get("answer") or "")).strip()
     base_meta: dict = {"injection_flagged_lines": flagged} if flagged else {}
-    # LLM에 넘긴 약관 근거 목록 (평가에서 Recall@k를 재는 재료. 사내 문서는 넣지 않는다)
+    # LLM에 넘긴 공개 원문 근거 목록 (평가에서 Recall@k를 재는 재료. 사내 문서는 넣지 않는다)
     base_meta["retrieved"] = [h.label for h in sources]
     if len(queries) > 1:
         base_meta["search_queries"] = queries
@@ -377,80 +376,31 @@ def answer_rag(client: Client, question: str, history: list[dict], as_of: str | 
             for pv in pvs
         ]
 
-    if data.get("insufficient") or not answer_text:
-        return _insufficient(result, {**base_meta, "reason": "insufficient"})
-    if _leaks_prompt(answer_text):
-        return Answer(
-            content=INJECTION_TEXT,
-            route="rag",
-            refused=True,
-            llm=result,
-            meta={**base_meta, "reason": "prompt_leak", "refusal_kind": "prompt_injection"},
-        )
-    answer_text, dropped = _drop_reference_mentions(answer_text, refs)
-    if dropped:
-        base_meta["reference_mentions_removed"] = dropped
-        if not answer_text:
-            return _insufficient(result, {**base_meta, "reason": "reference_only"})
-
-    # 금액 계산은 코드가 한다 (S14): LLM이 적은 재료를 근거·질문과 대조한 뒤 {C1.지급액} 자리를 채운다
-    calcs = payout.compute(data.get("calculations") or [], question, [h.text for h in sources])
-    # 검증에는 결과 금액 대신 계산식을 넣는다 (실측: 판정 LLM이 '7만원은 근거에 없다'며 맞는 계산을 막음)
-    answer_text, unfilled, calc_values = payout.protect(answer_text, calcs)
-    if calcs:
-        base_meta["calculations"] = [
-            {
-                "id": c.cid,
-                "amount": c.amount,
-                "rate_pct": c.rate_pct,
-                "min_deductible": c.min_deductible,
-                "deductible": c.deductible,
-                "payout": c.payout,
-                "error": c.error,
-            }
-            for c in calcs.values()
+    draft = _check_draft(question, data, sources, refs, base_meta, result)
+    if (
+        isinstance(draft, Answer)
+        and draft.meta.get("reason") in _RETRYABLE
+        and settings.answer_retry
+    ):
+        # 고쳐 쓰기 한 번: 막힌 이유를 알려 주고 초안을 다시 받는다 (실측: 계산 재료 누락·예외 조항 누락이 잦음)
+        retry = messages + [
+            {"role": "assistant", "content": json.dumps(data, ensure_ascii=False)[:2000]},
+            {"role": "user", "content": _retry_feedback(draft)},
         ]
-    if unfilled:
-        return Answer(
-            content=VERIFY_FAILED_TEXT,
-            route="rag",
-            refused=True,
-            citations=sources[:3],
-            llm=result,
-            meta={
-                **base_meta,
-                "reason": "calculation_failed",
-                "refusal_kind": "verification_failed",
-            },
-        )
-
-    # 본문에 번호 없이 citations 배열에만 번호를 준 경우: 끝에 붙여 마지막 줄의 근거로 본다
-    if not _REF_GROUP.search(answer_text):
-        listed = [re.sub(r"\D", "", str(r)) for r in data.get("citations") or []]
-        listed = [n for n in dict.fromkeys(listed) if n and 0 < int(n) <= len(sources)]
-        if listed:
-            answer_text += " " + "".join(f"[S{n}]" for n in listed)
-
-    # 답변 검증 (주장 단위): 문장마다 인용 근거(공개 원문만)에 그 숫자·날짜가 있는지 → (설정 시) LLM 주장 판정
-    check = verify_answer(question, answer_text, sources, use_judge=settings.claim_judge)
-    if check.llm:
-        result.add(check.llm)
-    meta = {**base_meta, "verification": check.to_meta()}
-    if not check.passed:
-        return Answer(
-            content=VERIFY_FAILED_TEXT,
-            route="rag",
-            refused=True,
-            citations=_draft_citations(answer_text, sources),
-            llm=result,
-            meta={
-                **meta,
-                "reason": "verification_failed",
-                "refusal_kind": "verification_failed",
-                "raw": json.dumps(data, ensure_ascii=False)[:500],
-            },
-        )
-    answer_text = payout.restore_values(check.answer, calc_values)
+        try:
+            data2, result2 = complete_json(retry, trace_name="rag_answer_retry", max_tokens=1200)
+        except Exception:
+            data2 = None
+        if data2 is not None:
+            result.add(result2)
+            first_reason = draft.meta.get("reason")
+            draft = _check_draft(question, data2, sources, refs, base_meta, result)
+            meta_target = draft.meta if isinstance(draft, Answer) else draft[2]
+            meta_target["retried_after"] = first_reason
+    if isinstance(draft, Answer):
+        return draft
+    answer_text, calc_values, meta = draft
+    answer_text = payout.restore_values(answer_text, calc_values)
 
     refs_found = _REF_NUM.findall(" ".join(_REF_GROUP.findall(answer_text)))
     cited: list[Hit] = []
@@ -490,6 +440,117 @@ def answer_rag(client: Client, question: str, history: list[dict], as_of: str | 
 
     answer_text = _REF_GROUP.sub(renumber, answer_text)
     return Answer(content=answer_text, route="rag", citations=cited, llm=result, meta=meta)
+
+
+_RETRYABLE = ("calculation_failed", "verification_failed")
+
+
+def _retry_feedback(failed: Answer) -> str:
+    """막힌 초안을 고쳐 쓰라고 LLM에게 줄 안내를 만든다 (무엇이 왜 막혔는지 구체적으로)."""
+    lines = [
+        "[검증 결과] 위 초안은 다음 이유로 사용자에게 보여 줄 수 없습니다. 규칙을 지켜 다시 답하세요."
+    ]
+    for e in failed.meta.get("calc_errors") or []:
+        lines.append(
+            f"- 계산 재료 오류 {e}: rate_pct·min_deductible은 refs 근거에 적힌 숫자 그대로, refs는 그 숫자가 적힌 근거 번호로."
+        )
+    for c in (failed.meta.get("verification") or {}).get("claims") or []:
+        if c.get("status") in ("fabricated_number", "judge_unsupported"):
+            lines.append(f"- 막힌 문장: {c.get('text', '')[:160]} → {c.get('detail', '')[:160]}")
+    lines.append(
+        "근거로 확인되지 않는 내용은 빼고, 그래도 답할 수 없으면 insufficient=true로 답하세요."
+    )
+    return "\n".join(lines)
+
+
+def _check_draft(
+    question: str,
+    data: dict,
+    sources: list[Hit],
+    refs: list[Hit],
+    base_meta: dict,
+    result: LLMResult,
+) -> Answer | tuple[str, dict[str, str], dict]:
+    """LLM 초안을 검사한다. 막히면 거절 Answer를, 통과하면 (답, 계산값 표, meta)를 돌려준다."""
+    answer_text = re.sub(r"\s*\[규칙\s*\d+\]", "", (data.get("answer") or "")).strip()
+    if data.get("insufficient") or not answer_text:
+        return _insufficient(result, {**base_meta, "reason": "insufficient"})
+    if _leaks_prompt(answer_text):
+        return Answer(
+            content=INJECTION_TEXT,
+            route="rag",
+            refused=True,
+            llm=result,
+            meta={**base_meta, "reason": "prompt_leak", "refusal_kind": "prompt_injection"},
+        )
+    answer_text, dropped = _drop_reference_mentions(answer_text, refs)
+    if dropped:
+        base_meta = {**base_meta, "reference_mentions_removed": dropped}
+        if not answer_text:
+            return _insufficient(result, {**base_meta, "reason": "reference_only"})
+
+    # 금액 계산은 코드가 한다 (S14): LLM이 적은 재료를 근거·질문과 대조한 뒤 {C1.지급액} 자리를 채운다
+    calcs = payout.compute(data.get("calculations") or [], question, [h.text for h in sources])
+    # 검증에는 결과 금액 대신 계산식을 넣는다 (실측: 판정 LLM이 '7만원은 근거에 없다'며 맞는 계산을 막음)
+    answer_text, unfilled, calc_values = payout.protect(answer_text, calcs)
+    if calcs:
+        base_meta = {**base_meta}
+        base_meta["calculations"] = [
+            {
+                "id": c.cid,
+                "amount": c.amount,
+                "rate_pct": c.rate_pct,
+                "min_deductible": c.min_deductible,
+                "deductible": c.deductible,
+                "payout": c.payout,
+                "error": c.error,
+            }
+            for c in calcs.values()
+        ]
+    if unfilled:
+        return Answer(
+            content=VERIFY_FAILED_TEXT,
+            route="rag",
+            refused=True,
+            citations=_draft_citations(answer_text, sources),
+            llm=result,
+            meta={
+                **base_meta,
+                "reason": "calculation_failed",
+                "calc_errors": [f"{c.cid}: {c.error}" for c in calcs.values() if c.error]
+                or ["계산 재료(calculations)가 없음"],
+                "raw": json.dumps(data, ensure_ascii=False)[:500],
+                "refusal_kind": "verification_failed",
+            },
+        )
+
+    # 본문에 번호 없이 citations 배열에만 번호를 준 경우: 끝에 붙여 마지막 줄의 근거로 본다
+    if not _REF_GROUP.search(answer_text):
+        listed = [re.sub(r"\D", "", str(r)) for r in data.get("citations") or []]
+        listed = [n for n in dict.fromkeys(listed) if n and 0 < int(n) <= len(sources)]
+        if listed:
+            answer_text += " " + "".join(f"[S{n}]" for n in listed)
+
+    # 답변 검증 (주장 단위): 문장마다 인용 근거(공개 원문만)에 그 숫자·날짜가 있는지 → (설정 시) LLM 주장 판정
+    check = verify_answer(question, answer_text, sources, use_judge=settings.claim_judge)
+    if check.llm:
+        result.add(check.llm)
+    meta = {**base_meta, "verification": check.to_meta()}
+    if not check.passed:
+        return Answer(
+            content=VERIFY_FAILED_TEXT,
+            route="rag",
+            refused=True,
+            citations=_draft_citations(answer_text, sources),
+            llm=result,
+            meta={
+                **meta,
+                "reason": "verification_failed",
+                "refusal_kind": "verification_failed",
+                "raw": json.dumps(data, ensure_ascii=False)[:500],
+            },
+        )
+    return check.answer, calc_values, meta
 
 
 def _draft_citations(answer_text: str, sources: list[Hit], limit: int = 3) -> list[Hit]:

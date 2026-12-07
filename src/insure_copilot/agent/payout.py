@@ -79,7 +79,9 @@ def _man(v: int) -> str:
 
 def formula(c: Calc, field: str) -> str:
     """검증 단계에서 계산 자리에 넣을 식을 만든다 (판정 LLM이 결과 숫자 대신 식의 재료가 근거에 있는지 보게)."""
-    ded = f"max({_man(c.amount)}×{c.rate_pct:g}%, {_man(c.min_deductible)})"
+    ded = f"{_man(c.amount)}×{c.rate_pct:g}%"
+    if c.min_deductible:
+        ded = f"max({ded}, {_man(c.min_deductible)})"
     body = ded if field == "자기부담금" else f"{_man(c.amount)} − {ded}"
     return f"〔코드 계산 {body}〕"
 

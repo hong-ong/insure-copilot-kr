@@ -17,7 +17,9 @@ from insure_copilot.llm.gateway import LLMResult
 def _settings(monkeypatch):
     """LLM 주장 판정과 검색어 나누기는 끄고 본다 (여기서는 규칙·흐름만 시험)."""
     monkeypatch.setattr(
-        rag, "settings", dataclasses.replace(rag.settings, claim_judge=False, multi_query=False)
+        rag,
+        "settings",
+        dataclasses.replace(rag.settings, claim_judge=False, multi_query=False, answer_retry=False),
     )
 
 
@@ -479,3 +481,45 @@ def test_withheld_answer_shows_clauses_the_draft_cited(monkeypatch):
     )
     out = rag.answer_rag(None, "q", [], None)
     assert out.refused and [h.id for h in out.citations] == ["c4", "c5"]
+
+
+def test_blocked_draft_is_retried_once_with_reason(monkeypatch):
+    monkeypatch.setattr(rag, "settings", dataclasses.replace(rag.settings, answer_retry=True))
+    monkeypatch.setattr(rag, "search", lambda *a, **k: [make_hit(1, TERMS_6)])
+    monkeypatch.setattr(rag, "previous_versions", lambda *a, **k: [])
+    drafts = [
+        # 1차: 비율 재료 누락 → 계산 실패
+        {
+            "answer": "{C1.지급액}입니다 [S1].",
+            "calculations": [{"id": "C1", "amount": 100000, "refs": ["S1"]}],
+        },
+        # 2차: 고쳐 씀
+        {
+            "answer": "비중증 비급여면 50%라 {C1.지급액}입니다 [S1].",
+            "calculations": [
+                {
+                    "id": "C1",
+                    "amount": 100000,
+                    "rate_pct": 50,
+                    "min_deductible": 30000,
+                    "refs": ["S1"],
+                }
+            ],
+        },
+    ]
+    prompts = []
+
+    def fake(messages, **k):
+        prompts.append(messages[-1]["content"])
+        return drafts[len(prompts) - 1], LLMResult(text="", model="m")
+
+    monkeypatch.setattr(rag, "complete_json", fake)
+    out = rag.answer_rag(None, "도수치료 10만원이면 얼마?", [], None)
+    assert len(prompts) == 2 and "계산 재료 오류 C1" in prompts[1]
+    assert not out.refused and "50,000원입니다 [1]" in out.content
+    assert out.meta["retried_after"] == "calculation_failed"
+
+
+def test_formula_omits_zero_minimum():
+    c = payout.Calc("C1", 100000, 30, 0, [1])
+    assert payout.formula(c, "지급액") == "〔코드 계산 100,000원 − 100,000원×30%〕"
