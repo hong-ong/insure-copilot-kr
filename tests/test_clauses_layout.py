@@ -176,3 +176,29 @@ def test_real_start_ignores_reference_at_line_start():
     )
     m = clauses.SECTION_START_RE.search(text)
     assert clauses._is_real_start(text, m)
+
+
+def test_clean_pages_keeps_body_line_repeated_far_apart():
+    """여러 벌 실린 특약의 같은 본문 줄이 수십 쪽 간격으로 쪽 맨 위에 오면 머리글이 아니다 (눈 검수 3차 R07)."""
+    pages = [[("본문 가운데", 0.5, 0.52)] for _ in range(40)]
+    for p in (3, 18, 33):
+        pages[p] = [("합니다.", 0.03, 0.05), ("본문 가운데", 0.5, 0.52)]
+    out = layout.clean_pages(pages)
+    assert out[18][0] == "합니다."
+
+
+def test_bare_preamble_with_split_rider_name():
+    """특약 이름이 "무배당" / "(연간30회한)(간편N)" 줄로 나뉜 머리말도 제목뿐인 머리말이다 (눈 검수 3차 R22)."""
+    head = (
+        "무배당\n뇌혈관질환통원특약L(연간30회한)(간편N)\n약 관\n"
+        "이 특약의 약관은 무배당 뇌혈관질환통원특약L(연간30회한)(간편N)을 선택하여 가입한 경우에 한하여 적\n용합니다.\n"
+        "무배당 뇌혈관질환통원특약L\n(연간30회한)(간편N)\n약관\n제1관 목적 및 용어의 정의"
+    )
+    assert clauses._is_bare_preamble(head)
+
+
+def test_section_title_stops_at_table_row():
+    """구획 제목을 모을 때 위쪽 표 행은 넣지 않는다 (눈 검수 3차 R20)."""
+    text = "해지공제금 | 16 | 13 | 11\n가온연금특약\n제1관 목적\n"
+    title, _ = clauses._section_title(text, text.index("제1관"), 0)
+    assert title == "가온연금특약"

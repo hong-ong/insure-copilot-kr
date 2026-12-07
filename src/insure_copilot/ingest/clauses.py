@@ -233,6 +233,8 @@ def _section_title(text: str, at: int, floor: int) -> tuple[str | None, int]:
             break
         if re.search(r"\.{3,}|·{3,}|…\s*\d+$", line):
             break
+        if "|" in line:  # 표 행("해지공제금 | 16 | 13 …")은 제목이 아니다 (눈 검수 3차 R20)
+            break
         lines.insert(0, line)
         title_at = line_start
     if not lines:
@@ -614,6 +616,10 @@ def _is_title_line(ln: str) -> bool:
         or re.match(r"^\d{1,4}$", s)
         or re.match(r"^[\(（][^()（）]{0,30}형[^()（）]{0,30}[\)）]$", s)
         or re.search(r"[.…·]{3,}\s*\d+$", s)  # 목차 줄 (눈 검수 R24)
+        # 특약 이름이 여러 줄로 나뉜 조각: "무배당" 한 줄, "(연간30회한)(간편N)" 괄호뿐인 줄 (눈 검수 3차 R22)
+        or re.match(r"^(?:무\s*배\s*당|유\s*배\s*당)$", s)
+        or re.search(r"\|\s*\d{1,4}$", s)  # 표로 된 목차 행 "(무)정기특약 | 274" (눈 검수 3차 R23)
+        or re.match(r"^(?:[\(（\[][^()（）\[\]]{1,20}[\)）\]]\s*){1,4}$", s)
         # 두 줄로 나뉜 특약 이름 (눈 검수 R22·R23): 문장 끝(다.)이 없고 짧으며 상품·특약 낱말이 있다
         or (
             len(s) <= 60

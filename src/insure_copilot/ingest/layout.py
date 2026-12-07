@@ -15,7 +15,6 @@
 from __future__ import annotations
 
 import re
-from collections import Counter
 from dataclasses import dataclass
 
 CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳"
@@ -243,18 +242,30 @@ def _in_margin(row: Row) -> bool:
     return row[2] <= MARGIN or row[1] >= 1 - MARGIN
 
 
+def _longest_close_run(pnos: list[int], gap: int = 2) -> int:
+    """쪽 번호 목록에서 간격 gap 이하로 이어지는 가장 긴 줄기의 길이를 센다 (머리글은 이웃 쪽마다 찍힌다)."""
+    best = run = 1 if pnos else 0
+    for a, b in zip(pnos, pnos[1:], strict=False):
+        run = run + 1 if b - a <= gap else 1
+        best = max(best, run)
+    return best
+
+
 def clean_pages(pages: list[list[Row]]) -> list[list[str]]:
     """여백에 있는 쪽번호 줄과 여러 쪽에서 반복되는 머리글·꼬리글을 지우고, 연달아 반복되는 줄을 합친다.
 
     본문 자리의 줄은 여러 쪽에서 반복돼도 지우지 않는다: 같은 특약 약관이 여러 벌 실린 통합약관에서는
     본문 줄도 같은 자리에 반복되므로, 위치(여백)를 보지 않으면 실제 조항 글이 지워진다(2026-12-08 시험에서 확인).
     """
-    counts: Counter[str] = Counter()
-    for rows in pages:
+    seen_on: dict[str, list[int]] = {}
+    for pno, rows in enumerate(pages):
         for k in {_norm(r[0]) for r in rows if _in_margin(r)}:
             if 2 <= len(k) <= 80 and k != "#":
-                counts[k] += 1
-    running = {k for k, c in counts.items() if c >= 3}
+                seen_on.setdefault(k, []).append(pno)
+    # 머리글은 이웃한 쪽마다(홀짝 쪽이면 한 쪽 건너) 이어서 찍힌다. 같은 특약이 여러 벌 실린 통합약관에서
+    # 쪽 맨 위에 우연히 같은 본문 줄("합니다.", "또는 혈액(hemic system)검사에 …")이 수십 쪽 간격으로 반복되는 것과
+    # 가르려고, 2쪽 이내 간격으로 3쪽 이상 이어질 때만 머리글로 본다 (눈 검수 3차 R07·R11 본문 줄 삭제)
+    running = {k for k, pnos in seen_on.items() if _longest_close_run(pnos) >= 3}
 
     out = []
     for rows in pages:
