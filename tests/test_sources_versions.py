@@ -433,3 +433,45 @@ def test_sibling_paragraphs_of_retrieved_article_are_added():
     assert [h.chunk_key for h in out] == ["제6조-3", "제6조-1", "제6조-2"]
     assert all(h.version_label == "2026.04 판" and h.doc_type == "terms" for h in out)
     assert article_key("특약1-제6조-3#2") == "특약1-제6조" and article_key("제1조") is None
+
+
+def test_judge_sees_formula_not_computed_amount(monkeypatch):
+    # 실측: 판정 LLM이 '70,000원은 근거에 없다'며 맞는 계산을 막았다 → 검증에는 계산식을 넘긴다
+    monkeypatch.setattr(
+        rag, "settings", dataclasses.replace(rag.settings, claim_judge=True, multi_query=False)
+    )
+    monkeypatch.setattr(rag, "search", lambda *a, **k: [make_hit(1, TERMS_6)])
+    monkeypatch.setattr(rag, "previous_versions", lambda *a, **k: [])
+    ans = {
+        "answer": "자기부담 30%와 최소 3만원 중 큰 금액을 빼면 {C1.지급액}입니다 [S1].",
+        "citations": ["S1"],
+        "calculations": [
+            {"id": "C1", "amount": 100000, "rate_pct": 30, "min_deductible": 30000, "refs": ["S1"]}
+        ],
+    }
+    judged = {}
+
+    def fake(messages, **k):
+        if k.get("trace_name") == "claim_judge":
+            judged["text"] = messages[-1]["content"]
+            return {"claims": [{"id": 1, "verdict": "supported"}]}, LLMResult(text="", model="m")
+        return ans, LLMResult(text="", model="m")
+
+    monkeypatch.setattr(rag, "complete_json", fake)
+    import insure_copilot.agent.verify as verify
+
+    monkeypatch.setattr(verify, "complete_json", fake)
+    out = rag.answer_rag(None, "도수치료 10만원이면 얼마?", [], None)
+    assert "〔코드 계산" in judged["text"] and "70,000원" not in judged["text"]
+    assert not out.refused and "70,000원입니다 [1]" in out.content and "〔" not in out.content
+
+
+def test_withheld_answer_shows_clauses_the_draft_cited(monkeypatch):
+    hits = [make_hit(i, f"조항 {i}") for i in range(1, 6)]
+    monkeypatch.setattr(rag, "search", lambda *a, **k: hits)
+    monkeypatch.setattr(rag, "previous_versions", lambda *a, **k: [])
+    monkeypatch.setattr(
+        rag, "complete_json", _llm({"answer": "한도는 999만원입니다 [S4][S5].", "citations": []})
+    )
+    out = rag.answer_rag(None, "q", [], None)
+    assert out.refused and [h.id for h in out.citations] == ["c4", "c5"]

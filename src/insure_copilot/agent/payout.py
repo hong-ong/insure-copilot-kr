@@ -72,6 +72,43 @@ def compute(raw: list[dict], question: str, sources: list[str]) -> dict[str, Cal
     return out
 
 
+def _man(v: int) -> str:
+    """금액을 검증 규칙이 읽을 수 있는 짧은 꼴로 쓴다 (100000 → '100,000원')."""
+    return won(v)
+
+
+def formula(c: Calc, field: str) -> str:
+    """검증 단계에서 계산 자리에 넣을 식을 만든다 (판정 LLM이 결과 숫자 대신 식의 재료가 근거에 있는지 보게)."""
+    ded = f"max({_man(c.amount)}×{c.rate_pct:g}%, {_man(c.min_deductible)})"
+    body = ded if field == "자기부담금" else f"{_man(c.amount)} − {ded}"
+    return f"〔코드 계산 {body}〕"
+
+
+def protect(answer: str, calcs: dict[str, Calc]) -> tuple[str, list[str], dict[str, str]]:
+    """계산 자리를 '식'으로 바꿔 검증에 넘기고, 검증 뒤 결과 금액으로 되돌릴 표를 함께 돌려준다."""
+    missing: list[str] = []
+    restore: dict[str, str] = {}
+
+    def sub(m: re.Match[str]) -> str:
+        """자리 하나를 계산식으로 바꾼다."""
+        c = calcs.get(m.group(1).upper())
+        if not c or c.error:
+            missing.append(m.group(0))
+            return m.group(0)
+        token = formula(c, m.group(2))
+        restore[token] = won(c.payout if m.group(2) == "지급액" else c.deductible)
+        return token
+
+    return _PLACEHOLDER.sub(sub, answer), missing, restore
+
+
+def restore_values(answer: str, restore: dict[str, str]) -> str:
+    """검증을 통과한 답의 계산식 자리를 계산 결과 금액으로 바꾼다."""
+    for token, value in restore.items():
+        answer = answer.replace(token, value)
+    return answer
+
+
 def fill(answer: str, calcs: dict[str, Calc]) -> tuple[str, list[str]]:
     """답 문장의 {C1.지급액}·{C1.자기부담금} 자리를 계산 결과로 채운다. 못 채운 자리는 목록으로 돌려준다."""
     missing: list[str] = []

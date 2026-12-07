@@ -36,6 +36,9 @@ RAG_PROMPT = """당신은 가온생명 사내 AI 어시스턴트입니다. 설�
    계산은 직접 하지 마세요. calculations 배열에 재료만 적으세요:
    id(C1, C2 …), amount(질문 속 금액, 원 단위 정수), rate_pct(근거의 자기부담 비율 %), min_deductible(근거의 최소 자기부담금, 원 단위, 없으면 0),
    refs(비율·최소 금액이 적힌 근거 번호). 답 문장에는 계산 결과 자리에 {{C1.자기부담금}}, {{C1.지급액}}처럼 쓰세요. 코드가 계산해서 채웁니다.
+   금액 계산을 물었으면 한도·횟수 안내로 대신하지 말고 반드시 계산 결과를 답하세요.
+   조항에 "다만"으로 시작하는 예외(예: 비중증 비급여는 다른 비율)가 있으면, 질문 대상이 예외에 해당하는지 근거(용어 정의 등)로 따지세요.
+   근거만으로 확정되지 않으면 "OO에 해당하면 C1, 아니면 C2"처럼 경우를 나눠 각각 계산하세요.
 4. 기본은 '현행' 판 근거로 답하세요. '구버전' 근거가 함께 있고 내용이 다르면, 답변 끝에
    "⚠️ OOOO.OO 이전 가입자는 가입 당시 약관(구버전)이 적용됩니다"처럼 차이를 한두 문장으로 안내하고 구버전 근거 번호를 붙이세요.
    [가입 시점별 적용 판]이 주어지면 가입 시점마다 거기 적힌 판의 근거로만 답하고, "등록된 판 없음"인 시점·구간은 답하지 마세요.
@@ -312,7 +315,9 @@ def answer_rag(client: Client, question: str, history: list[dict], as_of: str | 
     if periods:
         found = approved_only(multi_search(client, queries, include_expired=True))
         found_sources, refs = split_sources(found)
-        found_sources = expand_articles(client, found_sources[: _source_cap(queries)])
+        found_sources = expand_articles(
+            client, found_sources[: _source_cap(queries)], max_articles=4
+        )
         pvs = versions_for_periods(client, found_sources, periods)
         if not any(pv.hits for pv in pvs):
             if not found_sources:
@@ -327,7 +332,7 @@ def answer_rag(client: Client, question: str, history: list[dict], as_of: str | 
     else:
         found = approved_only(multi_search(client, queries))
         sources, refs = split_sources(found)
-        sources = expand_articles(client, sources[: _source_cap(queries)])
+        sources = expand_articles(client, sources[: _source_cap(queries)], max_articles=4)
         sources = sources + approved_only(previous_versions(client, sources))
     sources = approved_only(sources)
     if not sources:
@@ -345,7 +350,8 @@ def answer_rag(client: Client, question: str, history: list[dict], as_of: str | 
     if pvs:
         user_parts.append(_period_note(pvs, sources))
     user_parts.append(f"[질문]\n{question}")
-    messages = [{"role": "system", "content": RAG_PROMPT.format(as_of=as_of or "현재")}]
+    shown_as_of = ", ".join(pv.label for pv in pvs) + " 가입" if pvs else (as_of or "현재")
+    messages = [{"role": "system", "content": RAG_PROMPT.format(as_of=shown_as_of)}]
     for h in history[-4:]:
         messages.append({"role": h["role"], "content": h["content"][:600]})
     messages.append({"role": "user", "content": "\n\n".join(user_parts)})
@@ -389,7 +395,8 @@ def answer_rag(client: Client, question: str, history: list[dict], as_of: str | 
 
     # 금액 계산은 코드가 한다 (S14): LLM이 적은 재료를 근거·질문과 대조한 뒤 {C1.지급액} 자리를 채운다
     calcs = payout.compute(data.get("calculations") or [], question, [h.text for h in sources])
-    answer_text, unfilled = payout.fill(answer_text, calcs)
+    # 검증에는 결과 금액 대신 계산식을 넣는다 (실측: 판정 LLM이 '7만원은 근거에 없다'며 맞는 계산을 막음)
+    answer_text, unfilled, calc_values = payout.protect(answer_text, calcs)
     if calcs:
         base_meta["calculations"] = [
             {
@@ -434,7 +441,7 @@ def answer_rag(client: Client, question: str, history: list[dict], as_of: str | 
             content=VERIFY_FAILED_TEXT,
             route="rag",
             refused=True,
-            citations=sources[:3],
+            citations=_draft_citations(answer_text, sources),
             llm=result,
             meta={
                 **meta,
@@ -443,7 +450,7 @@ def answer_rag(client: Client, question: str, history: list[dict], as_of: str | 
                 "raw": json.dumps(data, ensure_ascii=False)[:500],
             },
         )
-    answer_text = check.answer
+    answer_text = payout.restore_values(check.answer, calc_values)
 
     refs_found = _REF_NUM.findall(" ".join(_REF_GROUP.findall(answer_text)))
     cited: list[Hit] = []
@@ -483,6 +490,16 @@ def answer_rag(client: Client, question: str, history: list[dict], as_of: str | 
 
     answer_text = _REF_GROUP.sub(renumber, answer_text)
     return Answer(content=answer_text, route="rag", citations=cited, llm=result, meta=meta)
+
+
+def _draft_citations(answer_text: str, sources: list[Hit], limit: int = 3) -> list[Hit]:
+    """막힌 초안이 인용했던 조항을 참고 조문으로 고른다 (실측: 검색 상위 3개를 보여 줘 초안과 어긋남)."""
+    picked: list[Hit] = []
+    for n in _REF_NUM.findall(" ".join(_REF_GROUP.findall(answer_text))):
+        idx = int(n) - 1
+        if 0 <= idx < len(sources) and sources[idx] not in picked:
+            picked.append(sources[idx])
+    return (picked or sources)[:limit]
 
 
 def _insufficient(result: LLMResult | None, meta: dict) -> Answer:
