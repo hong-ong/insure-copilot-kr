@@ -27,6 +27,7 @@ import argparse
 import csv
 import hashlib
 import io
+import json
 import math
 import os
 import sys
@@ -115,7 +116,7 @@ def lake_embedding_text(product: str, chunk) -> str:
 def parse_file(file: str, product: str) -> dict:
     """PDF 한 판을 서비스와 같은 파서·마스킹·조항 분할로 처리해 조각 목록과 품질 점수를 돌려준다(DB는 건드리지 않음)."""
     from insure_copilot.config import settings
-    from insure_copilot.ingest import clauses, formats, masking, quality
+    from insure_copilot.ingest import clauses, formats, layout, masking, quality
 
     data = (KYOBO / "terms" / file).read_bytes()
     extracted = formats.extract(file, data)
@@ -132,10 +133,18 @@ def parse_file(file: str, product: str) -> dict:
             "error": f"한글 인식률 {report.score:.1%} (반려 기준 미만) — 깨진 예: "
             + ", ".join(report.broken_samples[:5]),
         }
+    # 2026-12-08 재파싱: PDF는 행 복원·머리글/쪽번호 제거·겹친 글자 정리를 거친 쪽 글을 쓴다 (ingest/layout.py)
+    raw_pages = layout.pdf_pages(data) if file.lower().endswith(".pdf") else extracted.pages
+    if layout.is_broken_font("".join(raw_pages)):
+        return {
+            "file": file,
+            "status": "needs_ocr",
+            "score": report.score,
+            "chunks": [],
+            "error": "글꼴 매핑 깨짐(발생핚·읷반처럼 받침이 틀림) — 한글 인식률 검사는 통과하지만 OCR 대기",
+        }
     # 약관은 질병코드·건강정보 마스킹을 끈다 (서비스 업로드와 같은 규칙)
-    pages = [
-        masking.mask(p, disease_codes=False, person_health=False).text for p in extracted.pages
-    ]
+    pages = [masking.mask(p, disease_codes=False, person_health=False).text for p in raw_pages]
     text = PAGE_BREAK.join(pages)
     page_starts, pos = [], 0
     for p in pages:
@@ -408,6 +417,29 @@ def _check_can_call(con, args, now_utc: datetime) -> None:
         raise QuotaStop(f"오늘 배치 몫 {batch_budget(args.rpd)}회 소진 (데모용 몫은 남겨 둠)")
 
 
+APPROVAL = LAKE / "approval.json"  # 재홍의 임베딩 규칙 승인 기록 (승인 전에는 파일이 없다)
+
+
+def approval_problem(pilot: bool) -> str | None:
+    """임베딩 규칙 승인 기록을 확인한다. 승인 범위가 이번 실행을 덮지 않으면 거부 사유를 돌려준다.
+
+    approval.json 예: {"rules_approved_on": "2026-12-09", "approved_by": "재홍", "scope": "pilot"}
+    scope: "pilot"이면 --pilot 실행만, "full"이면 전체 실행까지 허용한다.
+    """
+    if not APPROVAL.exists():
+        return "임베딩 규칙 승인 기록(approval.json)이 없음 — 재홍 승인 전에는 임베딩하지 않음"
+    try:
+        rec = json.loads(APPROVAL.read_text(encoding="utf-8"))
+    except Exception as e:
+        return f"승인 기록을 읽을 수 없음: {e}"
+    scope = rec.get("scope")
+    if not rec.get("rules_approved_on") or scope not in ("pilot", "full"):
+        return "승인 기록에 날짜나 범위(pilot/full)가 없음"
+    if not pilot and scope != "full":
+        return "승인 범위가 파일럿뿐이라 전체 실행은 하지 않음"
+    return None
+
+
 def cmd_embed(args) -> int:
     """무료 한도 안에서만 임베딩한다: 하루 몫·시간대·분당 한도를 지키고, 429면 재시도 없이 그날 멈춘다."""
     if not args.free_tier_confirmed:
@@ -416,6 +448,10 @@ def cmd_embed(args) -> int:
             "--free-tier-confirmed YYYY-MM-DD 로 넘겨야 합니다.",
             flush=True,
         )
+        return 0
+    problem = approval_problem(args.pilot)
+    if problem:
+        print(f"실행 거부: {problem}", flush=True)
         return 0
     if not args.rpd:
         print(

@@ -71,7 +71,7 @@ def test_different_product_or_text_gets_different_hash():
 
 
 @pytest.fixture
-def lake_db(monkeypatch):
+def lake_db(monkeypatch, tmp_path):
     """테스트 전용 DB(lake_test)를 비우고 스키마를 만든다. 로컬 Postgres가 없으면 건너뛴다."""
     psycopg = pytest.importorskip("psycopg")
     try:
@@ -84,6 +84,12 @@ def lake_db(monkeypatch):
         if not admin.execute("select 1 from pg_database where datname='lake_test'").fetchone():
             admin.execute("create database lake_test")
     monkeypatch.setattr(lake_batch, "DSN", TEST_DSN)
+    approval = tmp_path / "approval.json"  # 임베딩 테스트는 '전체 승인' 상태에서 돈다
+    approval.write_text(
+        '{"rules_approved_on": "2026-12-09", "approved_by": "test", "scope": "full"}',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(lake_batch, "APPROVAL", approval)
     with lake_batch.connect() as con:
         con.execute("drop schema if exists lake cascade")
         con.execute(lake_batch.SCHEMA)
@@ -280,3 +286,20 @@ def test_batch_size_fits_tokens_per_minute():
     assert lake_batch.batch_size_for(30_000, 400) == 67
     assert lake_batch.batch_size_for(10_000_000, 400) == 100
     assert lake_batch.batch_size_for(100, 400) == 1
+
+
+def test_refuses_without_rules_approval_and_respects_scope(lake_db, monkeypatch, tmp_path):
+    """규칙 승인 기록이 없으면 거부하고, 파일럿만 승인됐으면 전체 실행(예약 작업)은 거부한다."""
+    with lake_db() as con:
+        _seed_chunks(con, 5)
+        con.execute("update lake.files set pilot = true")
+    calls: list[int] = []
+    monkeypatch.setattr(lake_batch, "_embed_once", _fake_ok(calls))
+    monkeypatch.setattr(lake_batch, "APPROVAL", tmp_path / "none.json")
+    assert lake_batch.cmd_embed(_embed_args()) == 0
+    pilot_only = tmp_path / "pilot.json"
+    pilot_only.write_text('{"rules_approved_on": "2026-12-09", "scope": "pilot"}', encoding="utf-8")
+    monkeypatch.setattr(lake_batch, "APPROVAL", pilot_only)
+    assert lake_batch.cmd_embed(_embed_args()) == 0  # 전체 실행 거부
+    assert calls == []
+    assert lake_batch.cmd_embed(_embed_args(pilot=True)) == 5  # 파일럿은 허용
