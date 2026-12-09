@@ -325,7 +325,11 @@ def test_expansion_failure_falls_back_to_question(monkeypatch):
         raise RuntimeError("down")
 
     monkeypatch.setattr(rag, "complete_json", boom)
-    assert rag.expand_queries("도수치료 10만원이면 얼마?")[0] == ["도수치료 10만원이면 얼마?"]
+    # LLM이 실패해도 금액 질문이면 자기부담금 검색어는 코드가 넣는다
+    assert rag.expand_queries("도수치료 10만원이면 얼마?")[0] == [
+        "도수치료 10만원이면 얼마?",
+        rag.DEDUCTIBLE_QUERY,
+    ]
 
 
 def test_rrf_merge_ranks_hits_found_by_several_queries_first():
@@ -584,3 +588,18 @@ def test_each_sub_query_keeps_its_top_hits(monkeypatch):
     merged = rag.multi_search(None, ["q", "한도", "자기부담금"])
     assert art6 in merged[: rag._source_cap(["q", "한도", "자기부담금"])]
     assert merged.index(art6) < 6
+
+
+def test_amount_question_always_searches_deductible_clause(monkeypatch):
+    # 실측 2026-12-09: LLM이 '자기부담금' 검색어를 만들지 않아 제6조를 통째로 놓친 회차
+    monkeypatch.setattr(rag, "settings", dataclasses.replace(rag.settings, multi_query=True))
+    monkeypatch.setattr(
+        rag, "complete_json", _llm({"queries": ["도수치료 보장금액", "세대별 도수치료 지급기준"]})
+    )
+    q = "26년 5월 가입자 도수치료 10만원이면 얼마 받아? 25년 가입자와 비교해줘"
+    assert rag.expand_queries(q)[0][-1] == rag.DEDUCTIBLE_QUERY
+    monkeypatch.setattr(rag, "complete_json", _llm({"queries": ["도수치료 한도"]}))
+    assert (
+        rag.DEDUCTIBLE_QUERY
+        not in rag.expand_queries("25년 가입자와 26년 가입자 도수치료 한도 비교")[0]
+    )
