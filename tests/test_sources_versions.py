@@ -46,6 +46,7 @@ def internal(i: int, text: str, title: str = "설계사 영업 가이드 — 실
 
 
 TERMS_6 = "제6조(자기부담금) ② 비급여 의료비의 자기부담금은 30%로 합니다. 다만, 비중증 비급여 의료비의 자기부담금은 50%로 합니다. ③ 비급여 3만원"
+TERMS_6_OLD = "제6조(자기부담금) ② 비급여 의료비의 자기부담금은 30%로 합니다. ③ 비급여 3만원"
 GUIDE = "비급여 자기부담금을 일괄 30%로 안내하는 실수: 2026.04 판부터 비중증 비급여는 50%이다."
 
 
@@ -450,7 +451,7 @@ def test_judge_sees_formula_not_computed_amount(monkeypatch):
     monkeypatch.setattr(
         rag, "settings", dataclasses.replace(rag.settings, claim_judge=True, multi_query=False)
     )
-    monkeypatch.setattr(rag, "search", lambda *a, **k: [make_hit(1, TERMS_6)])
+    monkeypatch.setattr(rag, "search", lambda *a, **k: [make_hit(1, TERMS_6_OLD)])
     monkeypatch.setattr(rag, "previous_versions", lambda *a, **k: [])
     ans = {
         "answer": "자기부담 30%와 최소 3만원 중 큰 금액을 빼면 {C1.지급액}입니다 [S1].",
@@ -531,7 +532,7 @@ def test_formula_omits_zero_minimum():
 
 def test_amount_question_answered_without_calculation_is_retried(monkeypatch):
     monkeypatch.setattr(rag, "settings", dataclasses.replace(rag.settings, answer_retry=True))
-    monkeypatch.setattr(rag, "search", lambda *a, **k: [make_hit(1, TERMS_6)])
+    monkeypatch.setattr(rag, "search", lambda *a, **k: [make_hit(1, TERMS_6_OLD)])
     monkeypatch.setattr(rag, "previous_versions", lambda *a, **k: [])
     drafts = [
         {"answer": "비급여 자기부담금은 30%입니다 [S1]."},  # 금액을 물었는데 계산 없음
@@ -643,3 +644,45 @@ def test_comparison_answer_missing_a_period_is_blocked(monkeypatch):
     out = rag.answer_rag(_versioned_db(), q, [], None)
     assert out.refused and out.meta["reason"] == "period_missing"
     assert out.meta["missing_periods"] == ["2025년"]
+
+
+def test_calc_ignoring_proviso_rate_is_retried(monkeypatch):
+    # 제6조② "30%. 다만, 비중증 비급여는 50%" → 30%로만 계산한 초안은 예외 경우도 계산하게 다시 쓴다
+    monkeypatch.setattr(rag, "settings", dataclasses.replace(rag.settings, answer_retry=True))
+    monkeypatch.setattr(rag, "search", lambda *a, **k: [make_hit(1, TERMS_6)])
+    monkeypatch.setattr(rag, "previous_versions", lambda *a, **k: [])
+    c30 = {"id": "C1", "amount": 100000, "rate_pct": 30, "min_deductible": 30000, "refs": ["S1"]}
+    c50 = {"id": "C2", "amount": 100000, "rate_pct": 50, "min_deductible": 30000, "refs": ["S1"]}
+    drafts = [
+        {"answer": "{C1.지급액}입니다 [S1].", "calculations": [c30]},
+        {
+            "answer": "일반 비급여면 {C1.지급액}, 비중증 비급여면 {C2.지급액}입니다 [S1].",
+            "calculations": [c30, c50],
+        },
+    ]
+    prompts = []
+
+    def fake(messages, **k):
+        prompts.append(messages[-1]["content"])
+        return drafts[len(prompts) - 1], LLMResult(text="", model="m")
+
+    monkeypatch.setattr(rag, "complete_json", fake)
+    out = rag.answer_rag(None, "도수치료 10만원이면 얼마 받아?", [], None)
+    assert "S1의 예외" in prompts[1] and "50%" in prompts[1]
+    assert "70,000원" in out.content and "50,000원" in out.content
+    assert out.meta["retried_after"] == "exception_missing"
+
+
+def test_no_proviso_no_retry():
+    calcs = payout.compute(
+        [{"id": "C1", "amount": 100000, "rate_pct": 30, "min_deductible": 30000, "refs": ["S1"]}],
+        "10만원이면?",
+        ["제6조 ② 비급여 의료비의 자기부담금은 30%로 합니다. ③ 비급여 3만원"],
+    )
+    assert (
+        rag._missing_exceptions(
+            calcs,
+            [make_hit(1, "제6조 ② 비급여 의료비의 자기부담금은 30%로 합니다. ③ 비급여 3만원")],
+        )
+        == []
+    )

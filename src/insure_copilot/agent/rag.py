@@ -485,7 +485,24 @@ def _asks_amount(question: str) -> bool:
     return bool(_AMOUNT_Q.search(question))
 
 
-_RETRYABLE = ("calculation_failed", "verification_failed", "period_missing")
+_RETRYABLE = ("calculation_failed", "verification_failed", "period_missing", "exception_missing")
+_EXCEPTION = re.compile(r"다만[^.]*?(\d+(?:\.\d+)?)\s*%")
+
+
+def _missing_exceptions(calcs: dict[str, payout.Calc], sources: list[Hit]) -> list[str]:
+    """계산이 인용한 조항에 '다만 … N%' 예외가 있는데 그 비율로 계산한 경우가 없으면 알려 준다 (비중증 50% 누락 방지)."""
+    used = {c.rate_pct for c in calcs.values() if not c.error}
+    out = []
+    for c in calcs.values():
+        if c.error:
+            continue
+        for r in c.refs:
+            for m in _EXCEPTION.finditer(sources[r - 1].text):
+                rate = float(m.group(1))
+                note = f"S{r}의 예외: {m.group(0)[:80]}"
+                if rate not in used and note not in out:
+                    out.append(note)
+    return out
 
 
 def _retry_feedback(failed: Answer) -> str:
@@ -493,6 +510,10 @@ def _retry_feedback(failed: Answer) -> str:
     lines = [
         "[검증 결과] 위 초안은 다음 이유로 사용자에게 보여 줄 수 없습니다. 규칙을 지켜 다시 답하세요."
     ]
+    for e in failed.meta.get("exceptions") or []:
+        lines.append(
+            f'- {e} → 이 예외에 해당하는 경우를 따로 계산하세요 ("OO에 해당하면 C2, 아니면 C1"처럼 경우를 나눠).'
+        )
     for label in failed.meta.get("missing_periods") or []:
         lines.append(
             f"- {label} 가입 시점에 대한 답이 빠졌습니다. 그 시점에 적용되는 판의 근거 번호로 따로 답하세요."
@@ -559,6 +580,22 @@ def _check_draft(
     if not calcs and _asks_amount(question) and not unfilled:
         # 금액을 물었는데 계산 없이 한도·횟수만 답한 초안 (실측 5회 중 2회) → 다시 쓰게 한다
         unfilled = ["계산 없음"]
+    exceptions = [] if unfilled else _missing_exceptions(calcs, sources)
+    if exceptions:
+        # 실측 2026-12-09: 5회 중 3회 '다만 비중증 비급여 50%'를 빼고 30%로만 계산 → 예외 경우도 계산하게 재작성
+        return Answer(
+            content=VERIFY_FAILED_TEXT,
+            route="rag",
+            refused=True,
+            citations=_draft_citations(answer_text, sources),
+            llm=result,
+            meta={
+                **base_meta,
+                "reason": "exception_missing",
+                "refusal_kind": "verification_failed",
+                "exceptions": exceptions,
+            },
+        )
     if unfilled:
         return Answer(
             content=VERIFY_FAILED_TEXT,
