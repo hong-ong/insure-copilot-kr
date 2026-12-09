@@ -603,3 +603,43 @@ def test_amount_question_always_searches_deductible_clause(monkeypatch):
         rag.DEDUCTIBLE_QUERY
         not in rag.expand_queries("25년 가입자와 26년 가입자 도수치료 한도 비교")[0]
     )
+
+
+def test_square_bracket_placeholder_is_filled():
+    c = payout.compute(
+        [{"id": "C1", "amount": 100000, "rate_pct": 30, "min_deductible": 30000, "refs": ["S1"]}],
+        "10만원이면?",
+        [TERMS_6],
+    )
+    text, missing, restore = payout.protect("[C1.지급액]원을 받습니다", c)
+    assert not missing and payout.restore_values(text, restore) == "70,000원을 받습니다"
+
+
+def test_leftover_placeholder_never_reaches_customer(monkeypatch):
+    monkeypatch.setattr(rag, "search", lambda *a, **k: [make_hit(1, TERMS_6)])
+    monkeypatch.setattr(rag, "previous_versions", lambda *a, **k: [])
+    ans = {
+        "answer": "자기부담 30%입니다 [S1]. (C1.지급액)을 받습니다.",
+        "calculations": [
+            {"id": "C1", "amount": 100000, "rate_pct": 30, "min_deductible": 30000, "refs": ["S1"]}
+        ],
+    }
+    monkeypatch.setattr(rag, "complete_json", _llm(ans))
+    out = rag.answer_rag(None, "도수치료 10만원이면 얼마 받아?", [], None)
+    assert out.refused and "C1" not in out.content
+
+
+def test_comparison_answer_missing_a_period_is_blocked(monkeypatch):
+    monkeypatch.setattr(rag, "search", _search_new6)
+    ans = {
+        "answer": "2026년 5월 가입자는 비중증 비급여면 50%라 {C1.지급액}입니다 [S1]. "
+        "일반 기준에 따른 계산 예시이며 실제 지급액은 심사로 확정됩니다.",
+        "calculations": [
+            {"id": "C1", "amount": 100000, "rate_pct": 50, "min_deductible": 30000, "refs": ["S1"]}
+        ],
+    }
+    monkeypatch.setattr(rag, "complete_json", _llm(ans))
+    q = "26년 5월 가입자 도수치료 10만원이면 얼마 받아? 25년 가입자와 비교해줘"
+    out = rag.answer_rag(_versioned_db(), q, [], None)
+    assert out.refused and out.meta["reason"] == "period_missing"
+    assert out.meta["missing_periods"] == ["2025년"]

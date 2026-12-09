@@ -18,7 +18,10 @@ from dataclasses import dataclass
 from insure_copilot.agent.verify import numbers
 
 # 뒤에 붙은 '원'까지 먹는다 (실측: LLM이 "{C1.지급액}원"이라고 써서 "70,000원원"이 나옴)
-_PLACEHOLDER = re.compile(r"\{\s*(C\d{1,2})\.(지급액|자기부담금)\s*\}(?:\s*원)?")
+# 실측 2026-12-09: LLM이 중괄호 대신 대괄호([C1.지급액])로 쓰는 경우가 있어 둘 다 받는다
+_PLACEHOLDER = re.compile(r"[{\[]\s*(C\d{1,2})\.(지급액|자기부담금)\s*[}\]](?:\s*원)?")
+# 치환 뒤에도 남은 계산 자리 (어떤 괄호든, 괄호가 없어도) — 고객 답에 'C1.지급액'이 그대로 나가지 않게 막는 마지막 검사
+LEFTOVER = re.compile(r"C\d{1,2}\s*\.\s*(?:지급액|자기부담금)")
 
 
 @dataclass

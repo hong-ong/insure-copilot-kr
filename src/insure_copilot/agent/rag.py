@@ -409,7 +409,7 @@ def answer_rag(client: Client, question: str, history: list[dict], as_of: str | 
             for pv in pvs
         ]
 
-    draft = _check_draft(question, data, sources, refs, base_meta, result)
+    draft = _check_draft(question, data, sources, refs, base_meta, result, pvs)
     if (
         isinstance(draft, Answer)
         and draft.meta.get("reason") in _RETRYABLE
@@ -427,7 +427,7 @@ def answer_rag(client: Client, question: str, history: list[dict], as_of: str | 
         if data2 is not None:
             result.add(result2)
             first_reason = draft.meta.get("reason")
-            draft = _check_draft(question, data2, sources, refs, base_meta, result)
+            draft = _check_draft(question, data2, sources, refs, base_meta, result, pvs)
             meta_target = draft.meta if isinstance(draft, Answer) else draft[2]
             meta_target["retried_after"] = first_reason
     if isinstance(draft, Answer):
@@ -485,7 +485,7 @@ def _asks_amount(question: str) -> bool:
     return bool(_AMOUNT_Q.search(question))
 
 
-_RETRYABLE = ("calculation_failed", "verification_failed")
+_RETRYABLE = ("calculation_failed", "verification_failed", "period_missing")
 
 
 def _retry_feedback(failed: Answer) -> str:
@@ -493,6 +493,10 @@ def _retry_feedback(failed: Answer) -> str:
     lines = [
         "[검증 결과] 위 초안은 다음 이유로 사용자에게 보여 줄 수 없습니다. 규칙을 지켜 다시 답하세요."
     ]
+    for label in failed.meta.get("missing_periods") or []:
+        lines.append(
+            f"- {label} 가입 시점에 대한 답이 빠졌습니다. 그 시점에 적용되는 판의 근거 번호로 따로 답하세요."
+        )
     for e in failed.meta.get("calc_errors") or []:
         lines.append(
             f"- 계산 재료 오류 {e}: rate_pct·min_deductible은 refs 근거에 적힌 숫자 그대로, refs는 그 숫자가 적힌 근거 번호로."
@@ -514,6 +518,7 @@ def _check_draft(
     refs: list[Hit],
     base_meta: dict,
     result: LLMResult,
+    pvs: list[PeriodVersions] | None = None,
 ) -> Answer | tuple[str, dict[str, str], dict]:
     """LLM 초안을 검사한다. 막히면 거절 Answer를, 통과하면 (답, 계산값 표, meta)를 돌려준다."""
     answer_text = re.sub(r"\s*\[규칙\s*\d+\]", "", (data.get("answer") or "")).strip()
@@ -612,7 +617,53 @@ def _check_draft(
                 "raw": json.dumps(data, ensure_ascii=False)[:500],
             },
         )
+    if payout.LEFTOVER.search(check.answer):
+        # 계산 자리가 치환되지 않고 남았다 → 고객에게 'C1.지급액'이 보이지 않게 막는다 (실측 2026-12-09)
+        return Answer(
+            content=VERIFY_FAILED_TEXT,
+            route="rag",
+            refused=True,
+            citations=_draft_citations(check.answer, sources),
+            llm=result,
+            meta={
+                **meta,
+                "reason": "calculation_failed",
+                "refusal_kind": "verification_failed",
+                "calc_errors": ["계산 자리를 {C1.지급액}처럼 중괄호로 쓰지 않아 채우지 못함"],
+            },
+        )
+    missing = _missing_periods(check.answer, sources, pvs or [])
+    if missing:
+        # 시점 비교 질문인데 어떤 시점의 판 근거를 하나도 인용하지 않았다 = 그 시점 답이 빠졌다 (실측 5회 중 1회)
+        return Answer(
+            content=VERIFY_FAILED_TEXT,
+            route="rag",
+            refused=True,
+            citations=_draft_citations(check.answer, sources),
+            llm=result,
+            meta={
+                **meta,
+                "reason": "period_missing",
+                "refusal_kind": "verification_failed",
+                "missing_periods": missing,
+            },
+        )
     return check.answer, calc_values, meta
+
+
+def _missing_periods(answer: str, sources: list[Hit], pvs: list[PeriodVersions]) -> list[str]:
+    """판이 등록된 가입 시점 가운데 답이 그 판 근거를 하나도 인용하지 않은 시점을 찾는다."""
+    if len(pvs) < 2:
+        return []
+    cited = {int(n) for g in _REF_GROUP.findall(answer) for n in _REF_NUM.findall(g)}
+    out = []
+    for pv in pvs:
+        if not pv.hits:
+            continue
+        nums = {sources.index(h) + 1 for h in pv.hits if h in sources}
+        if not nums & cited:
+            out.append(pv.label)
+    return out
 
 
 def _draft_citations(answer_text: str, sources: list[Hit], limit: int = 3) -> list[Hit]:
