@@ -46,6 +46,7 @@ def internal(i: int, text: str, title: str = "설계사 영업 가이드 — 실
 
 
 TERMS_6 = "제6조(자기부담금) ② 비급여 의료비의 자기부담금은 30%로 합니다. 다만, 비중증 비급여 의료비의 자기부담금은 50%로 합니다. ③ 비급여 3만원"
+TERMS_6_OLD = "제6조(자기부담금) ② 비급여 의료비의 자기부담금은 30%로 합니다. ③ 비급여 3만원"
 GUIDE = "비급여 자기부담금을 일괄 30%로 안내하는 실수: 2026.04 판부터 비중증 비급여는 50%이다."
 
 
@@ -325,7 +326,11 @@ def test_expansion_failure_falls_back_to_question(monkeypatch):
         raise RuntimeError("down")
 
     monkeypatch.setattr(rag, "complete_json", boom)
-    assert rag.expand_queries("도수치료 10만원이면 얼마?")[0] == ["도수치료 10만원이면 얼마?"]
+    # LLM이 실패해도 금액 질문이면 자기부담금 검색어는 코드가 넣는다
+    assert rag.expand_queries("도수치료 10만원이면 얼마?")[0] == [
+        "도수치료 10만원이면 얼마?",
+        rag.DEDUCTIBLE_QUERY,
+    ]
 
 
 def test_rrf_merge_ranks_hits_found_by_several_queries_first():
@@ -446,7 +451,7 @@ def test_judge_sees_formula_not_computed_amount(monkeypatch):
     monkeypatch.setattr(
         rag, "settings", dataclasses.replace(rag.settings, claim_judge=True, multi_query=False)
     )
-    monkeypatch.setattr(rag, "search", lambda *a, **k: [make_hit(1, TERMS_6)])
+    monkeypatch.setattr(rag, "search", lambda *a, **k: [make_hit(1, TERMS_6_OLD)])
     monkeypatch.setattr(rag, "previous_versions", lambda *a, **k: [])
     ans = {
         "answer": "자기부담 30%와 최소 3만원 중 큰 금액을 빼면 {C1.지급액}입니다 [S1].",
@@ -527,7 +532,7 @@ def test_formula_omits_zero_minimum():
 
 def test_amount_question_answered_without_calculation_is_retried(monkeypatch):
     monkeypatch.setattr(rag, "settings", dataclasses.replace(rag.settings, answer_retry=True))
-    monkeypatch.setattr(rag, "search", lambda *a, **k: [make_hit(1, TERMS_6)])
+    monkeypatch.setattr(rag, "search", lambda *a, **k: [make_hit(1, TERMS_6_OLD)])
     monkeypatch.setattr(rag, "previous_versions", lambda *a, **k: [])
     drafts = [
         {"answer": "비급여 자기부담금은 30%입니다 [S1]."},  # 금액을 물었는데 계산 없음
@@ -584,3 +589,100 @@ def test_each_sub_query_keeps_its_top_hits(monkeypatch):
     merged = rag.multi_search(None, ["q", "한도", "자기부담금"])
     assert art6 in merged[: rag._source_cap(["q", "한도", "자기부담금"])]
     assert merged.index(art6) < 6
+
+
+def test_amount_question_always_searches_deductible_clause(monkeypatch):
+    # 실측 2026-12-09: LLM이 '자기부담금' 검색어를 만들지 않아 제6조를 통째로 놓친 회차
+    monkeypatch.setattr(rag, "settings", dataclasses.replace(rag.settings, multi_query=True))
+    monkeypatch.setattr(
+        rag, "complete_json", _llm({"queries": ["도수치료 보장금액", "세대별 도수치료 지급기준"]})
+    )
+    q = "26년 5월 가입자 도수치료 10만원이면 얼마 받아? 25년 가입자와 비교해줘"
+    assert rag.expand_queries(q)[0][-1] == rag.DEDUCTIBLE_QUERY
+    monkeypatch.setattr(rag, "complete_json", _llm({"queries": ["도수치료 한도"]}))
+    assert (
+        rag.DEDUCTIBLE_QUERY
+        not in rag.expand_queries("25년 가입자와 26년 가입자 도수치료 한도 비교")[0]
+    )
+
+
+def test_square_bracket_placeholder_is_filled():
+    c = payout.compute(
+        [{"id": "C1", "amount": 100000, "rate_pct": 30, "min_deductible": 30000, "refs": ["S1"]}],
+        "10만원이면?",
+        [TERMS_6],
+    )
+    text, missing, restore = payout.protect("[C1.지급액]원을 받습니다", c)
+    assert not missing and payout.restore_values(text, restore) == "70,000원을 받습니다"
+
+
+def test_leftover_placeholder_never_reaches_customer(monkeypatch):
+    monkeypatch.setattr(rag, "search", lambda *a, **k: [make_hit(1, TERMS_6)])
+    monkeypatch.setattr(rag, "previous_versions", lambda *a, **k: [])
+    ans = {
+        "answer": "자기부담 30%입니다 [S1]. (C1.지급액)을 받습니다.",
+        "calculations": [
+            {"id": "C1", "amount": 100000, "rate_pct": 30, "min_deductible": 30000, "refs": ["S1"]}
+        ],
+    }
+    monkeypatch.setattr(rag, "complete_json", _llm(ans))
+    out = rag.answer_rag(None, "도수치료 10만원이면 얼마 받아?", [], None)
+    assert out.refused and "C1" not in out.content
+
+
+def test_comparison_answer_missing_a_period_is_blocked(monkeypatch):
+    monkeypatch.setattr(rag, "search", _search_new6)
+    ans = {
+        "answer": "2026년 5월 가입자는 비중증 비급여면 50%라 {C1.지급액}입니다 [S1]. "
+        "일반 기준에 따른 계산 예시이며 실제 지급액은 심사로 확정됩니다.",
+        "calculations": [
+            {"id": "C1", "amount": 100000, "rate_pct": 50, "min_deductible": 30000, "refs": ["S1"]}
+        ],
+    }
+    monkeypatch.setattr(rag, "complete_json", _llm(ans))
+    q = "26년 5월 가입자 도수치료 10만원이면 얼마 받아? 25년 가입자와 비교해줘"
+    out = rag.answer_rag(_versioned_db(), q, [], None)
+    assert out.refused and out.meta["reason"] == "period_missing"
+    assert out.meta["missing_periods"] == ["2025년"]
+
+
+def test_calc_ignoring_proviso_rate_is_retried(monkeypatch):
+    # 제6조② "30%. 다만, 비중증 비급여는 50%" → 30%로만 계산한 초안은 예외 경우도 계산하게 다시 쓴다
+    monkeypatch.setattr(rag, "settings", dataclasses.replace(rag.settings, answer_retry=True))
+    monkeypatch.setattr(rag, "search", lambda *a, **k: [make_hit(1, TERMS_6)])
+    monkeypatch.setattr(rag, "previous_versions", lambda *a, **k: [])
+    c30 = {"id": "C1", "amount": 100000, "rate_pct": 30, "min_deductible": 30000, "refs": ["S1"]}
+    c50 = {"id": "C2", "amount": 100000, "rate_pct": 50, "min_deductible": 30000, "refs": ["S1"]}
+    drafts = [
+        {"answer": "{C1.지급액}입니다 [S1].", "calculations": [c30]},
+        {
+            "answer": "일반 비급여면 {C1.지급액}, 비중증 비급여면 {C2.지급액}입니다 [S1].",
+            "calculations": [c30, c50],
+        },
+    ]
+    prompts = []
+
+    def fake(messages, **k):
+        prompts.append(messages[-1]["content"])
+        return drafts[len(prompts) - 1], LLMResult(text="", model="m")
+
+    monkeypatch.setattr(rag, "complete_json", fake)
+    out = rag.answer_rag(None, "도수치료 10만원이면 얼마 받아?", [], None)
+    assert "S1의 예외" in prompts[1] and "50%" in prompts[1]
+    assert "70,000원" in out.content and "50,000원" in out.content
+    assert out.meta["retried_after"] == "exception_missing"
+
+
+def test_no_proviso_no_retry():
+    calcs = payout.compute(
+        [{"id": "C1", "amount": 100000, "rate_pct": 30, "min_deductible": 30000, "refs": ["S1"]}],
+        "10만원이면?",
+        ["제6조 ② 비급여 의료비의 자기부담금은 30%로 합니다. ③ 비급여 3만원"],
+    )
+    assert (
+        rag._missing_exceptions(
+            calcs,
+            [make_hit(1, "제6조 ② 비급여 의료비의 자기부담금은 30%로 합니다. ③ 비급여 3만원")],
+        )
+        == []
+    )
