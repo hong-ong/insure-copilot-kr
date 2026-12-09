@@ -47,6 +47,9 @@ PAGE_BREAK = "\f"
 EMBED_BATCH = 100  # 한 번의 API 호출에 넣는 조각 수 (Gemini batchEmbedContents 한도 100)
 PRICE_PER_M_TOKENS = 0.15  # 유료였다면 낼 금액 계산용 (gemini-embedding-001, 2026-12 공식 가격). 실제로는 내지 않는다
 MEASURED_CHARS_PER_TOKEN = 1.29  # Gemini countTokens로 잰 한글 약관 글자/토큰 (2026-12-07)
+# 임베딩 API가 실제로 센 값: 파일럿 첫 4회 평균 약 0.95자/토큰 (2026-12-09, 위 값보다 토큰이 1.4배)
+MEASURED_CHARS_PER_TOKEN_EMBED = 0.9
+TPM_MARGIN = 0.75  # 분당 토큰 한도의 75%까지만 쓴다 (한 번에 한도를 넘으면 429 → 그날 멈춤)
 
 SCHEMA = """
 create extension if not exists vector;
@@ -361,7 +364,7 @@ def in_window(now_utc: datetime, window: str) -> bool:
 
 def batch_size_for(tpm: int, avg_tokens: float, cap: int = EMBED_BATCH) -> int:
     """분당 토큰 한도(TPM)의 90% 안에 들어가도록 한 번에 보낼 조각 수를 정한다."""
-    return max(1, min(cap, int(tpm * 0.9 // max(avg_tokens, 1))))
+    return max(1, min(cap, int(tpm * TPM_MARGIN // max(avg_tokens, 1))))
 
 
 class QuotaStop(Exception):
@@ -460,6 +463,7 @@ def cmd_embed(args) -> int:
         )
         return 0
     total_new = 0
+    chars_per_token = MEASURED_CHARS_PER_TOKEN_EMBED
     min_gap = 60.0 / max(args.rpm, 1)
     with connect() as con:
         try:
@@ -468,12 +472,17 @@ def cmd_embed(args) -> int:
                 if not items:
                     print(f"임베딩할 조각 없음 · 이번 실행 {total_new}개", flush=True)
                     break
-                avg_tokens = sum(len(t) for _, t in items) / len(items) / MEASURED_CHARS_PER_TOKEN
-                size = batch_size_for(args.tpm, avg_tokens)
-                for i in range(0, len(items), size):
+                i = 0
+                while i < len(items):
+                    # 묶음 크기는 직전 호출에서 실제로 잰 글자/토큰 비율로 다시 정한다.
+                    # 고정값(1.29)으로 정했더니 실제 토큰이 1.4배라 한 번에 3만 토큰을 넘어 429가 났다 (2026-12-09)
+                    rest = items[i : i + EMBED_BATCH]
+                    avg_tokens = sum(len(t) for _, t in rest) / len(rest) / chars_per_token
+                    size = batch_size_for(args.tpm, avg_tokens)
                     now = datetime.now(UTC)
                     _check_can_call(con, args, now)
                     part = items[i : i + size]
+                    i += len(part)
                     started = time.monotonic()
                     try:
                         vecs, tokens = _embed_once([t for _, t in part])
@@ -492,8 +501,10 @@ def cmd_embed(args) -> int:
                             )
                             + str(e)[:160]
                         ) from e
-                    if not tokens:
-                        tokens = int(sum(len(t) for _, t in part) / MEASURED_CHARS_PER_TOKEN)
+                    if tokens:
+                        chars_per_token = sum(len(t) for _, t in part) / tokens
+                    else:
+                        tokens = int(sum(len(t) for _, t in part) / chars_per_token)
                     with con.transaction(), con.cursor() as cur:
                         cur.executemany(
                             "insert into lake.vectors (text_hash, tokens, embedding) values (%s,%s,%s::vector)"
@@ -513,7 +524,7 @@ def cmd_embed(args) -> int:
                     if total_new % 1000 < size:
                         print(f"  임베딩 {total_new}개", flush=True)
                     # 분당 요청·토큰 한도를 넘지 않게 쉬어 간다
-                    gap = max(min_gap, tokens / (args.tpm * 0.9) * 60)
+                    gap = max(min_gap, tokens / (args.tpm * TPM_MARGIN) * 60)
                     time.sleep(max(0.0, gap - (time.monotonic() - started)))
         except QuotaStop as stop:
             print(f"멈춤: {stop}", flush=True)

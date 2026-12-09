@@ -282,8 +282,8 @@ def test_quota_day_and_window_in_korean_time():
 
 
 def test_batch_size_fits_tokens_per_minute():
-    """분당 토큰 한도의 90% 안에 들어가게 한 번에 보낼 조각 수를 줄인다."""
-    assert lake_batch.batch_size_for(30_000, 400) == 67
+    """분당 토큰 한도의 75% 안에 들어가게 한 번에 보낼 조각 수를 줄인다 (2026-12-09 429 뒤 90% → 75%)."""
+    assert lake_batch.batch_size_for(30_000, 400) == 56
     assert lake_batch.batch_size_for(10_000_000, 400) == 100
     assert lake_batch.batch_size_for(100, 400) == 1
 
