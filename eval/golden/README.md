@@ -8,8 +8,18 @@
 
 ## 재홍 판정 방법 (행마다 1분)
 
-1. 집 PC에서 후보 조문 뽑기 (읽기 전용, API 호출 0회):
-   `.venv\Scripts\python.exe scripts\golden_candidates.py` → `eval/results/golden_candidates_v0.md`
+판정은 저장소 폴더 **안의** 전용 작업 폴더에서 한다: `C:\develop\ai pm 8주 완성\.worktrees\golden` (main 기준).
+`C:\develop` 바로 아래에는 작업 폴더를 만들지 않는다. `.worktrees/`는 gitignore 대상이라 원래 폴더의 git status에 나오지 않는다.
+
+> **원래 폴더가 다른 브랜치에 있어도 그대로 둔다.** (예: 0번이 `data/lake-pipeline`에서 미커밋 작업 중)
+> 원래 폴더에서 `git checkout main`을 하지 않는다. `.worktrees\golden`은 원래 폴더와 같은 저장소(.git)를 쓰지만 브랜치·파일은 따로라서,
+> 원래 폴더의 브랜치·미커밋 변경과 서로 영향이 없다. 최신 main이 필요하면 `.worktrees\golden` 안에서만:
+> `git fetch origin main` → `git checkout --detach origin/main` (판정 중인 CSV가 있으면 먼저 커밋하거나 따로 저장).
+> 처음 만들 때(원래 폴더에서): `git worktree add .worktrees/golden origin/main`
+
+1. 후보 조문 뽑기 (읽기 전용, API 호출 0회). `.worktrees\golden` 안에서 원래 폴더의 파이썬으로 실행한다:
+   `"..\..\.venv\Scripts\python.exe" scripts\golden_candidates.py` → `.worktrees\golden\eval\results\golden_candidates_v0.md`
+   (DB 연결 설정이 필요하면 원래 폴더의 `.env`를 `.worktrees\golden`에 복사. `.env`는 gitignore라 커밋되지 않는다)
 2. 행마다 `judge` 칸에 하나만 적는다.
    - `O` — 기대 답이 맞음. 후보 조문 중 맞는 것의 chunk_key를 `evidence_ids`에 옮긴다(여러 개면 `;`).
    - `X` — 기대 답이 틀림. 이유를 `judge_note`에.
@@ -27,3 +37,8 @@
 | expected_behavior | answer / refuse_judgment / insufficient / version_missing |
 | status · source | 확인 필요·확정 / manual_draft |
 | judge · judge_note | 재홍 판정 칸 |
+
+## 폴더 이름을 바꿀 때 (예: `ai pm 8주 완성` → `gaon-ax`)
+
+git worktree는 서로를 **절대 경로**로 기억한다. 이름을 바꾼 뒤 원래 폴더에서 `git worktree repair .worktrees/golden`을 한 번 실행하고
+`git worktree list`로 경로가 새 이름인지 확인한다. `.venv`도 안에 옛 경로가 박혀 있으므로 `uv sync`로 다시 만든다.

@@ -1,6 +1,7 @@
 # 1번 평가 — 골든셋 초안(eval/golden/golden_v0_draft.csv)의 정답 조문 후보를 로컬 lake DB에서 찾아 준다.
 #
 # 읽기 전용이다. lake.chunks를 SELECT만 하고, LLM·임베딩 호출은 0회다(키워드 검색).
+# 검색어 문법: `;` = 모두 포함, `|` = 그중 하나 (예: 유사암|소액암;진단). 띄어쓰기는 무시한다.
 # 결과는 후보일 뿐이다. 정답·근거 조항은 재홍이 약관 원문을 보고 직접 확정한다(CLAUDE.md 절대 규칙 1, Ch08).
 #
 # 실행 (집 PC, 8.3 짧은 경로에서):
@@ -41,21 +42,58 @@ def pick_edition(pilot: list[dict], short: str, as_of: str) -> dict | None:
     return before[-1] if before else None  # 가입 시점 이전 판이 없으면 다른 판으로 대신하지 않는다
 
 
+def file_state(con, file: str) -> tuple[str, str | None, int]:
+    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    # 내용이 같은 판(status=duplicate)은 파싱하지 않고 원본(duplicate_of)에만 조각이 있다 → 원본 조각을 본다
+    row = con.execute(
+        "select status, duplicate_of from lake.files where file = %s", [file]
+    ).fetchone()
+    if row is None:
+        return "lake.files에 없음", None, 0
+    status, dup = row
+    target = dup if status == "duplicate" and dup else file
+    n = con.execute("select count(*) from lake.chunks where file = %s", [target]).fetchone()[0]
+    return status, (target if target != file else None), n
+
+
+def _term_sql(term: str) -> tuple[str, list[str]]:
+    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    # "도수치료|도수" = 둘 중 하나라도 있으면 일치. 띄어쓰기 차이는 공백을 지운 글에서 비교한다
+    alts = [a.replace(" ", "") for a in term.split("|") if a.strip()]
+    body = "regexp_replace(coalesce(heading,'') || text, '\\s+', '', 'g')"
+    return "(" + " or ".join([f"{body} ilike %s"] * len(alts)) + ")", [f"%{a}%" for a in alts]
+
+
 def search(con, file: str, terms: list[str], top: int) -> list[tuple]:
     """TODO(재홍): 무엇을 왜 하는가 한 문장"""
-    where = " and ".join(["(coalesce(heading,'') || ' ' || text) ilike %s"] * len(terms))
-    score = " + ".join(
-        ["(length(text) - length(replace(text, %s, ''))) / greatest(length(%s), 1)"] * len(terms)
-    )
-    params: list = []
+    parts, params = [], []
     for t in terms:
-        params += [t, t]
-    params += [file] + [f"%{t}%" for t in terms] + [top]
+        sql, ps = _term_sql(t)
+        parts.append(sql)
+        params += ps
+    first = [a.replace(" ", "") for a in terms[0].split("|") if a.strip()]
+    score = " + ".join(
+        ["(length(text) - length(replace(text, %s, ''))) / greatest(length(%s), 1)"] * len(first)
+    )
+    score_params: list = []
+    for a in first:
+        score_params += [a, a]
     sql = f"""select chunk_key, heading, page, left(regexp_replace(text, '\\s+', ' ', 'g'), 160),
                      ({score}) as hits
-              from lake.chunks where file = %s and {where}
+              from lake.chunks where file = %s and {" and ".join(parts)}
               order by hits desc, seq limit %s"""
-    return con.execute(sql, params).fetchall()
+    return con.execute(sql, score_params + [file] + params + [top]).fetchall()
+
+
+def term_counts(con, file: str, terms: list[str]) -> str:
+    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    # 후보가 0개일 때 어느 검색어가 못 찾았는지 보여 준다 (검색어 문제인지 판 문제인지 가르려고)
+    out = []
+    for t in terms:
+        sql, ps = _term_sql(t)
+        n = con.execute(f"select count(*) from lake.chunks where file = %s and {sql}", [file] + ps)
+        out.append(f"'{t}' {n.fetchone()[0]}개")
+    return ", ".join(out)
 
 
 def main() -> None:
@@ -88,10 +126,20 @@ def main() -> None:
                 if ed is None:
                     out.append(f"- {short} @ {as_of or '최신'}: 파일럿에 해당 판 없음")
                     continue
-                out.append(f"- {short} {ed['sale_from']}판 (`{ed['file'][:40]}…`)")
-                hits = search(con, ed["file"], terms, args.top)
+                status, src, n_chunks = file_state(con, ed["file"])
+                note = f" · 상태 {status} · 조각 {n_chunks}개"
+                if src:
+                    note += f" (내용 같은 원본 `{src[:40]}…`의 조각을 봄)"
+                out.append(f"- {short} {ed['sale_from']}판 (`{ed['file'][:40]}…`){note}")
+                if n_chunks == 0:
+                    out.append("  - 후보 없음 — 이 판에 조각이 없음 (OCR 대기·실패·미파싱)")
+                    continue
+                target = src or ed["file"]
+                hits = search(con, target, terms, args.top)
                 if not hits:
-                    out.append("  - 후보 없음 (검색어를 바꿔 보거나 OCR 대기 판인지 확인)")
+                    out.append(
+                        f"  - 후보 없음 — 검색어별 일치 조각: {term_counts(con, target, terms)}"
+                    )
                 for key, heading, page, snippet, n in hits:
                     out.append(f"  - `{key}` · {heading} · p.{page} · 일치 {n}회 — {snippet}…")
             out.append("")
