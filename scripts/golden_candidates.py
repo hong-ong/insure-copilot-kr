@@ -64,25 +64,50 @@ def _term_sql(term: str) -> tuple[str, list[str]]:
     return "(" + " or ".join([f"{body} ilike %s"] * len(alts)) + ")", [f"%{a}%" for a in alts]
 
 
+HEAD_BONUS = 10  # 검색어가 조 제목(article_title)에 있으면 더하는 점수 (정의 조항이 특약 본문 반복에 밀리지 않게)
+BODY_CAP = 10  # 본문 출현 횟수는 10회까지만 센다 (같은 낱말이 많이 반복되는 긴 조각이 이기지 않게)
+
+
+def _alts(term: str) -> list[str]:
+    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    return [a.replace(" ", "").lower() for a in term.split("|") if a.strip()]
+
+
 def search(con, file: str, terms: list[str], top: int) -> list[tuple]:
     """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    # 점수 = min(본문 출현 횟수, BODY_CAP) + 조 제목에 들어간 검색어 수 × HEAD_BONUS
+    # heading은 '특약 이름 + 조 번호(제목)'이라 특약 이름에 검색어가 있으면 그 특약 조각 전부가 걸린다
+    #   → 가산과 '일치' 판정은 본문과 조 제목으로만 한다. 검색어 하나라도 본문·조 제목에 없으면 후보에서 뺀다.
     parts, params = [], []
     for t in terms:
         sql, ps = _term_sql(t)
         parts.append(sql)
         params += ps
-    first = [a.replace(" ", "") for a in terms[0].split("|") if a.strip()]
-    score = " + ".join(
-        ["(length(text) - length(replace(text, %s, ''))) / greatest(length(%s), 1)"] * len(first)
-    )
-    score_params: list = []
-    for a in first:
-        score_params += [a, a]
-    sql = f"""select chunk_key, heading, page, left(regexp_replace(text, '\\s+', ' ', 'g'), 160),
-                     ({score}) as hits
-              from lake.chunks where file = %s and {" and ".join(parts)}
-              order by hits desc, seq limit %s"""
-    return con.execute(sql, score_params + [file] + params + [top]).fetchall()
+    norm = "lower(regexp_replace(text, '\\s+', '', 'g'))"
+    title = "lower(regexp_replace(coalesce(article_title, ''), '\\s+', '', 'g'))"
+    body_parts, body_params = [], []
+    bonus_parts, bonus_params = [], []
+    found_parts, found_params = [], []
+    for t in terms:
+        alts = _alts(t)
+        for a in alts:
+            body_parts.append(f"(length({norm}) - length(replace({norm}, %s, ''))) / %s")
+            body_params += [a, len(a)]
+        in_title = " or ".join([f"{title} like %s"] * len(alts))
+        in_body = " or ".join([f"{norm} like %s"] * len(alts))
+        bonus_parts.append(f"(case when {in_title} then {HEAD_BONUS} else 0 end)")
+        bonus_params += [f"%{a}%" for a in alts]
+        found_parts.append(f"({in_body} or {in_title})")
+        found_params += [f"%{a}%" for a in alts] * 2
+    sql = f"""select chunk_key, heading, page, snippet, least(body_hits, {BODY_CAP}) + bonus, body_hits
+              from (select seq, chunk_key, heading, page,
+                           left(regexp_replace(text, '\\s+', ' ', 'g'), 160) as snippet,
+                           ({" + ".join(body_parts)}) as body_hits, ({" + ".join(bonus_parts)}) as bonus
+                    from lake.chunks
+                    where file = %s and {" and ".join(parts)} and {" and ".join(found_parts)}) c
+              order by 5 desc, seq limit %s"""
+    args = body_params + bonus_params + [file] + params + found_params + [top]
+    return con.execute(sql, args).fetchall()
 
 
 def term_counts(con, file: str, terms: list[str]) -> str:
@@ -101,7 +126,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--golden", default=str(ROOT / "eval" / "golden" / "golden_v0_draft.csv"))
     ap.add_argument("--out", default=str(ROOT / "eval" / "results" / "golden_candidates_v0.md"))
-    ap.add_argument("--top", type=int, default=3)
+    ap.add_argument("--top", type=int, default=5)
     args = ap.parse_args()
 
     pilot = list(csv.DictReader(open(ROOT / "data" / "lake_pilot.csv", encoding="utf-8")))
@@ -140,8 +165,10 @@ def main() -> None:
                     out.append(
                         f"  - 후보 없음 — 검색어별 일치 조각: {term_counts(con, target, terms)}"
                     )
-                for key, heading, page, snippet, n in hits:
-                    out.append(f"  - `{key}` · {heading} · p.{page} · 일치 {n}회 — {snippet}…")
+                for key, heading, page, snippet, score, n in hits:
+                    out.append(
+                        f"  - `{key}` · {heading} · p.{page} · 점수 {score} (본문 {n}회) — {snippet}…"
+                    )
             out.append("")
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out).write_text("\n".join(out), encoding="utf-8")
