@@ -26,6 +26,7 @@
 | [D-001](D-001-display-sources-public-originals-only.md) | 화면 출처는 약관 원문(공개 원문)만, 사내 문서는 출처로 쓰지 않음 | 2026-12-07 | 재홍 | 승인 |
 | [D-002](D-002-judge-failure-fail-closed.md) | 답변 검증(판정 LLM)이 실패하면 답을 내보내지 않음 (fail-closed) | 2026-12-07 | 재홍 | 승인 |
 | [D-003](D-003-embedding-model-first-then-on-sale-182.md) | 임베딩 모델을 먼저 정하고, 판매 중 182판부터 임베딩 | 2026-12-09 · 12-10 | 재홍 | 승인 (모델 선택은 제안 단계) |
+| [D-004](D-004-golden-set-v0-30-pilot-ai-draft-human-judge.md) | 골든셋은 파일럿 13판 30문항부터, AI 초안 + 재홍 판정 | 2026-12-10 | 재홍 | 승인 |
 
 ## 새 기록 쓰는 법
 
