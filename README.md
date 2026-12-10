@@ -77,15 +77,27 @@ supabase/migrations/  DB 스키마 · RLS · 벡터 검색 함수
 data/samples/         가온생명 가상 문서 (약관 2개 판 · 사내 문서 · 회의 기록)
 scripts/              시드 · 배포 · 주차별 스크립트
 eval/                 골든셋과 평가 결과
-docs/                 커리큘럼 · 기획 산출물 · ADR · 학습 노트 · 학습 로그
+docs/                 커리큘럼 · 기획 산출물 · 기획 결정 기록 · ADR · 학습 노트 · 학습 로그
 ```
 
-## 주요 결정 (ADR)
+## 주요 결정
+
+결정 기록은 두 곳에 나눠 둡니다. **기획 결정**(무엇을 보여 주고, 언제 답하지 않고, 무엇부터 할지)은 [`docs/decisions/`](docs/decisions/README.md),
+**기술 결정 ADR**(그걸 어떻게 구현할지)은 [`docs/adr/`](docs/adr/)에 있습니다.
+
+### 기획 결정
+
+- [D-001](docs/decisions/D-001-display-sources-public-originals-only.md) 화면 출처는 약관 원문(공개 원문)만, 사내 문서는 출처로 쓰지 않음
+- [D-002](docs/decisions/D-002-judge-failure-fail-closed.md) 답변 검증이 실패하면 답을 내보내지 않음 (fail-closed)
+- [D-003](docs/decisions/D-003-embedding-model-first-then-on-sale-182.md) 임베딩 모델을 먼저 정하고, 판매 중 182판부터 임베딩
+
+### 기술 결정 (ADR)
 
 - [0001](docs/adr/0001-web-stack-nextjs-supabase.md) 화면을 Streamlit 대신 Next.js + Supabase로
 - [0002](docs/adr/0002-vector-store-pgvector.md) 벡터 저장소를 pgvector로 — 권한 필터를 RLS로 강제
 - [0003](docs/adr/0003-lightweight-ai-backend.md) Gemini 임베딩 + 자체 파서, 무료 배포 조합
 - [0004](docs/adr/0004-kyobo-terms-as-gaon-corpus.md) 가온생명 RAG의 약관 원문을 교보생명 공시 약관으로 교체
+- [0005](docs/adr/0005-terms-only-sources-and-enrollment-versions.md) 출처 필터 세 겹 · 가입 시점 판으로만 답하기 (D-001 구현)
 
 ## 데이터 출처
 

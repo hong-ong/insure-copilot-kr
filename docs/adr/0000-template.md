@@ -1,5 +1,7 @@
 # ADR-NNNN: 제목
 
+> ADR은 **어떻게 구현할지**(기술 결정)를 적어요. 사용자가 차이를 느끼는 기획 결정은 [`docs/decisions/`](../decisions/README.md)에 따로 써요.
+
 - 날짜: YYYY-MM-DD
 - 상태: 제안 / 채택 / 폐기 / 대체됨(ADR-XXXX)
 

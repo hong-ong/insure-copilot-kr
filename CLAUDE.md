@@ -89,7 +89,8 @@ data/                 # raw/processed는 커밋 금지, SOURCES.md만 커밋
 docs/curriculum.md    # 8주 계획 원본
 docs/planning/        # 기획 산출물 (문제 정의서, PRD, 지표 정의서 ...)
 docs/notes/           # 기존 학습 노트 (새 노트는 claude.ai 프로젝트에 저장)
-docs/adr/             # 의사결정 기록
+docs/decisions/       # 기획 결정 기록 (무엇을·누구에게·무엇부터, D-NNN) — 양식은 D-000-template.md
+docs/adr/             # 기술 결정 기록 (어떻게 구현할지, ADR-NNNN)
 docs/learning-log.md  # 실험·학습 로그
 tests/
 ```
