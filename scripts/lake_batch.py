@@ -367,6 +367,19 @@ def batch_size_for(tpm: int, avg_tokens: float, cap: int = EMBED_BATCH) -> int:
     return max(1, min(cap, int(tpm * TPM_MARGIN // max(avg_tokens, 1))))
 
 
+TOKEN_WINDOW_SEC = 62.0  # 분당 토큰 한도를 "지난 60초"로 세는 것으로 보고 2초 여유를 둔다
+
+
+def wait_token_window(recent: list[tuple[float, int]], est: int, budget: float, now, sleep) -> None:
+    """지난 60초 동안 보낸 토큰과 이번 묶음 추정 토큰의 합이 budget 이하가 될 때까지 기다린다."""
+    while True:
+        t = now()
+        recent[:] = [(s, k) for s, k in recent if t - s < TOKEN_WINDOW_SEC]
+        if not recent or sum(k for _, k in recent) + est <= budget:
+            return
+        sleep(recent[0][0] + TOKEN_WINDOW_SEC - t)
+
+
 class QuotaStop(Exception):
     """오늘 배치를 멈춰야 하는 사유 (한도 소진·429·시간대 밖 등). 다음 실행에서 이어서 한다."""
 
@@ -464,6 +477,7 @@ def cmd_embed(args) -> int:
         return 0
     total_new = 0
     chars_per_token = MEASURED_CHARS_PER_TOKEN_EMBED
+    recent: list[tuple[float, int]] = []  # (요청 시작 시각, 토큰) — 지난 60초 합을 보려고
     min_gap = 60.0 / max(args.rpm, 1)
     with connect() as con:
         try:
@@ -483,6 +497,12 @@ def cmd_embed(args) -> int:
                     _check_can_call(con, args, now)
                     part = items[i : i + size]
                     i += len(part)
+                    # 지난 60초에 보낸 토큰 + 이번 묶음이 한도의 75%를 넘지 않을 때까지 기다린다.
+                    # 직전 요청 시작부터 57초 뒤에 보냈다가 "지난 60초" 합이 3만을 넘어 429가 났다 (2026-12-10)
+                    est = int(sum(len(t) for _, t in part) / chars_per_token)
+                    wait_token_window(
+                        recent, est, args.tpm * TPM_MARGIN, time.monotonic, time.sleep
+                    )
                     started = time.monotonic()
                     try:
                         vecs, tokens = _embed_once([t for _, t in part])
@@ -491,7 +511,11 @@ def cmd_embed(args) -> int:
                         con.execute(
                             "insert into lake.embed_log (n_texts, tokens, usd, est_paid_usd, http429, error)"
                             " values (%s,0,0,0,%s,%s)",
-                            (len(part), limited, str(e)[:500]),
+                            (
+                                len(part),
+                                limited,
+                                str(e)[:2000],
+                            ),  # 한도 종류(분·일)를 알 수 있게 길게 남긴다
                         )
                         raise QuotaStop(
                             (
@@ -523,9 +547,9 @@ def cmd_embed(args) -> int:
                     total_new += len(part)
                     if total_new % 1000 < size:
                         print(f"  임베딩 {total_new}개", flush=True)
-                    # 분당 요청·토큰 한도를 넘지 않게 쉬어 간다
-                    gap = max(min_gap, tokens / (args.tpm * TPM_MARGIN) * 60)
-                    time.sleep(max(0.0, gap - (time.monotonic() - started)))
+                    recent.append((started, tokens))
+                    # 분당 요청 한도를 넘지 않게 쉬어 간다 (토큰 한도는 다음 묶음 전에 wait_token_window가 맞춘다)
+                    time.sleep(max(0.0, min_gap - (time.monotonic() - started)))
         except QuotaStop as stop:
             print(f"멈춤: {stop}", flush=True)
         # 벡터가 다 생긴 파일은 embedded로 올린다

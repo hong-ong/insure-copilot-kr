@@ -303,3 +303,20 @@ def test_refuses_without_rules_approval_and_respects_scope(lake_db, monkeypatch,
     assert lake_batch.cmd_embed(_embed_args()) == 0  # 전체 실행 거부
     assert calls == []
     assert lake_batch.cmd_embed(_embed_args(pilot=True)) == 5  # 파일럿은 허용
+
+
+def test_wait_token_window_waits_until_last_minute_fits():
+    """지난 60초 토큰 합 + 이번 묶음이 예산을 넘으면 가장 오래된 요청이 창을 벗어날 때까지 기다린다 (2026-12-10 429)."""
+    clock = [100.0]
+    slept = []
+
+    def sleep(s):
+        slept.append(s)
+        clock[0] += s
+
+    recent = [(50.0, 21_000)]
+    lake_batch.wait_token_window(recent, 20_000, 22_500, lambda: clock[0], sleep)
+    assert slept == [pytest.approx(12.0)] and recent == []
+    recent = [(clock[0], 1_000)]
+    lake_batch.wait_token_window(recent, 20_000, 22_500, lambda: clock[0], sleep)
+    assert len(slept) == 1  # 합이 예산 안이면 바로 보낸다
