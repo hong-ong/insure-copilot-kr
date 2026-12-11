@@ -27,6 +27,7 @@
 3. **[CSV에 저장]** 을 누른다. 처음 한 번만 파일 선택 창에서 `eval\golden\golden_v0_draft.csv`를 고르면, 그다음부터는 누르는 즉시
    `judge`·`judge_note`·`evidence_ids`·`status` 칸에 바로 써진다. 다른 칸은 바꾸지 않는다.
    - status: `O`와 메모가 있는 `수정`은 `확정`, `X`와 메모 없는 `수정`은 `확인 필요`로 둔다. 확정 행만 채점에 쓴다.
+     답해야 하는 조문 문항은 근거 조항이 비어 있으면 `O`여도 `확인 필요`로 두고 '근거 필요' 필터에 보인다(거절·근거 없음·판 선택 문항은 예외).
    - Chrome·Edge가 아닌 브라우저는 고친 CSV를 내려받으니, 그 파일로 `eval\golden\golden_v0_draft.csv`를 덮어쓴다.
 
 후보 조문만 글로 보고 싶으면 `scripts\golden_candidates.py` → `eval\results\golden_candidates_v0.md` (같은 후보).
