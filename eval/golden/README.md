@@ -17,14 +17,19 @@
 > `git fetch origin main` → `git checkout --detach origin/main` (판정 중인 CSV가 있으면 먼저 커밋하거나 따로 저장).
 > 처음 만들 때(원래 폴더에서): `git worktree add .worktrees/golden origin/main`
 
-1. 후보 조문 뽑기 (읽기 전용, API 호출 0회). `.worktrees\golden` 안에서 원래 폴더의 파이썬으로 실행한다:
-   `"..\..\.venv\Scripts\python.exe" scripts\golden_candidates.py` → `.worktrees\golden\eval\results\golden_candidates_v0.md`
+1. **판정 화면 만들기** (읽기 전용, API 호출 0회). `.worktrees\golden` 안에서:
+   `"..\..\.venv\Scripts\python.exe" scripts\golden_review_html.py` → `eval\results\golden_review_v0.html`
    (DB 연결 설정이 필요하면 원래 폴더의 `.env`를 `.worktrees\golden`에 복사. `.env`는 gitignore라 커밋되지 않는다)
-2. 행마다 `judge` 칸에 하나만 적는다.
-   - `O` — 기대 답이 맞음. 후보 조문 중 맞는 것의 chunk_key를 `evidence_ids`에 옮긴다(여러 개면 `;`).
-   - `X` — 기대 답이 틀림. 이유를 `judge_note`에.
-   - `수정` — 고친 답을 `judge_note`에.
-3. 판정이 끝난 행은 `status`를 `확정`으로 바꾼다. 확정 행만 채점에 쓴다.
+2. **`golden_review_v0.html`을 Chrome이나 Edge로 연다.** 문항마다 기대 답·근거 힌트·대조 주의점·후보 조문(검색어 노란색)을 한 화면에서 본다.
+   - `O`(맞음) / `X`(틀림 → 이유를 메모에) / `수정`(고친 답을 메모에) 중 하나를 누른다. 단축키 1·2·3, 다음 문항 J.
+   - 정답 근거 조항은 후보 옆 체크박스로 고르거나, 후보 밖 조항은 직접 입력한다(여러 개면 `;`).
+   - 누를 때마다 브라우저에 자동 보관된다. 창을 닫아도 남는다.
+3. **[CSV에 저장]** 을 누른다. 처음 한 번만 파일 선택 창에서 `eval\golden\golden_v0_draft.csv`를 고르면, 그다음부터는 누르는 즉시
+   `judge`·`judge_note`·`evidence_ids`·`status` 칸에 바로 써진다. 다른 칸은 바꾸지 않는다.
+   - status: `O`와 메모가 있는 `수정`은 `확정`, `X`와 메모 없는 `수정`은 `확인 필요`로 둔다. 확정 행만 채점에 쓴다.
+   - Chrome·Edge가 아닌 브라우저는 고친 CSV를 내려받으니, 그 파일로 `eval\golden\golden_v0_draft.csv`를 덮어쓴다.
+
+후보 조문만 글로 보고 싶으면 `scripts\golden_candidates.py` → `eval\results\golden_candidates_v0.md` (같은 후보).
 
 ## 컬럼 (eval/README.md 기본 컬럼 + 추가)
 

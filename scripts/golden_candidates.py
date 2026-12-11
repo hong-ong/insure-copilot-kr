@@ -121,6 +121,77 @@ def term_counts(con, file: str, terms: list[str]) -> str:
     return ", ".join(out)
 
 
+def editions_of(row: dict) -> list[tuple[str, str]]:
+    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    shorts = row["product"].split(";")
+    dates = row["as_of"].split(";") if row["as_of"] else [""] * len(shorts)
+    if len(shorts) == 1 and len(dates) > 1:  # 한 상품의 두 판 비교 (G10·G14·G15)
+        shorts = shorts * len(dates)
+    return list(zip(shorts, dates + [""] * (len(shorts) - len(dates)), strict=False))
+
+
+def collect(con, pilot: list[dict], rows: list[dict], top: int) -> list[dict]:
+    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    # md 보고서와 HTML 판정 화면이 같은 후보를 쓰도록 결과를 구조로 모은다
+    result = []
+    for r in rows:
+        terms = [t for t in r["search_terms"].split(";") if t]
+        item = {"row": r, "searched": bool(r["product"] and terms), "editions": []}
+        if item["searched"]:
+            for short, as_of in editions_of(r):
+                ed = pick_edition(pilot, short, as_of)
+                e = {"short": short, "as_of": as_of, "found": ed is not None, "hits": []}
+                item["editions"].append(e)
+                if ed is None:
+                    continue
+                status, src, n_chunks = file_state(con, ed["file"])
+                target = src or ed["file"]
+                e.update(sale_from=ed["sale_from"], file=ed["file"], status=status, src=src)
+                e.update(n_chunks=n_chunks, target=target, term_counts="")
+                if n_chunks:
+                    e["hits"] = [
+                        dict(
+                            zip(("key", "heading", "page", "snippet", "score", "n"), h, strict=True)
+                        )
+                        for h in search(con, target, terms, top)
+                    ]
+                    if not e["hits"]:
+                        e["term_counts"] = term_counts(con, target, terms)
+        result.append(item)
+    return result
+
+
+def to_markdown(items: list[dict]) -> str:
+    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    out = ["# 골든셋 v0 정답 조문 후보 (자동 키워드 검색 · 확인 필요)", ""]
+    for it in items:
+        r = it["row"]
+        out.append(f"## {r['id']} {r['question']}")
+        out.append(f"- 기대 동작: {r['expected_behavior']} · 힌트: {r['evidence_hint']}")
+        if not it["searched"]:
+            out += ["- 검색 안 함 (근거 없음·판 선택 문항)", ""]
+            continue
+        for e in it["editions"]:
+            if not e["found"]:
+                out.append(f"- {e['short']} @ {e['as_of'] or '최신'}: 파일럿에 해당 판 없음")
+                continue
+            note = f" · 상태 {e['status']} · 조각 {e['n_chunks']}개"
+            if e["src"]:
+                note += f" (내용 같은 원본 `{e['src'][:40]}…`의 조각을 봄)"
+            out.append(f"- {e['short']} {e['sale_from']}판 (`{e['file'][:40]}…`){note}")
+            if e["n_chunks"] == 0:
+                out.append("  - 후보 없음 — 이 판에 조각이 없음 (OCR 대기·실패·미파싱)")
+            elif not e["hits"]:
+                out.append(f"  - 후보 없음 — 검색어별 일치 조각: {e['term_counts']}")
+            for h in e["hits"]:
+                out.append(
+                    f"  - `{h['key']}` · {h['heading']} · p.{h['page']} · 점수 {h['score']}"
+                    f" (본문 {h['n']}회) — {h['snippet']}…"
+                )
+        out.append("")
+    return "\n".join(out)
+
+
 def main() -> None:
     """TODO(재홍): 무엇을 왜 하는가 한 문장"""
     ap = argparse.ArgumentParser()
@@ -131,47 +202,10 @@ def main() -> None:
 
     pilot = list(csv.DictReader(open(ROOT / "data" / "lake_pilot.csv", encoding="utf-8")))
     rows = list(csv.DictReader(open(args.golden, encoding="utf-8")))
-    out = ["# 골든셋 v0 정답 조문 후보 (자동 키워드 검색 · 확인 필요)", ""]
     with connect() as con:
-        for r in rows:
-            out.append(f"## {r['id']} {r['question']}")
-            out.append(f"- 기대 동작: {r['expected_behavior']} · 힌트: {r['evidence_hint']}")
-            terms = [t for t in r["search_terms"].split(";") if t]
-            if not r["product"] or not terms:
-                out += ["- 검색 안 함 (근거 없음·판 선택 문항)", ""]
-                continue
-            shorts = r["product"].split(";")
-            dates = r["as_of"].split(";") if r["as_of"] else [""] * len(shorts)
-            if len(shorts) == 1 and len(dates) > 1:  # 한 상품의 두 판 비교 (G10·G14·G15)
-                shorts = shorts * len(dates)
-            for short, as_of in zip(
-                shorts, dates + [""] * (len(shorts) - len(dates)), strict=False
-            ):
-                ed = pick_edition(pilot, short, as_of)
-                if ed is None:
-                    out.append(f"- {short} @ {as_of or '최신'}: 파일럿에 해당 판 없음")
-                    continue
-                status, src, n_chunks = file_state(con, ed["file"])
-                note = f" · 상태 {status} · 조각 {n_chunks}개"
-                if src:
-                    note += f" (내용 같은 원본 `{src[:40]}…`의 조각을 봄)"
-                out.append(f"- {short} {ed['sale_from']}판 (`{ed['file'][:40]}…`){note}")
-                if n_chunks == 0:
-                    out.append("  - 후보 없음 — 이 판에 조각이 없음 (OCR 대기·실패·미파싱)")
-                    continue
-                target = src or ed["file"]
-                hits = search(con, target, terms, args.top)
-                if not hits:
-                    out.append(
-                        f"  - 후보 없음 — 검색어별 일치 조각: {term_counts(con, target, terms)}"
-                    )
-                for key, heading, page, snippet, score, n in hits:
-                    out.append(
-                        f"  - `{key}` · {heading} · p.{page} · 점수 {score} (본문 {n}회) — {snippet}…"
-                    )
-            out.append("")
+        items = collect(con, pilot, rows, args.top)
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-    Path(args.out).write_text("\n".join(out), encoding="utf-8")
+    Path(args.out).write_text(to_markdown(items), encoding="utf-8")
     print(f"{len(rows)}문항 → {args.out}")
 
 
