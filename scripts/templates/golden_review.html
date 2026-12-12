@@ -285,7 +285,7 @@ function renderMain() {
       <div class="pair">
         <div><div class="label">판정 기준: 기대 답 (초안) — 이게 맞나요?</div>
           <div class="expected">${esc(r.expected_answer)}</div></div>
-        <div><div class="label">이 기준이 맞다면 사용자가 받을 답 (예시)</div>
+        <div><div class="label">이 기준이 맞다면 사용자가 받을 답 — 예시(AI 초안, 약관 확인 전)</div>
           <div class="model">${esc(r.model_answer || "(예시 없음)")}</div></div>
       </div>
       <div class="label">근거가 있을 만한 곳</div><div class="hint">${esc(r.evidence_hint)}</div>
