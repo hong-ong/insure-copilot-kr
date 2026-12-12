@@ -8,7 +8,7 @@
 
 ## 재홍 판정 방법 (행마다 1분)
 
-판정은 저장소 폴더 **안의** 전용 작업 폴더에서 한다: `C:\develop\ai pm 8주 완성\.worktrees\golden` (main 기준).
+판정은 저장소 폴더 **안의** 전용 작업 폴더에서 한다: `C:\develop\gaon-ax\.worktrees\golden` (main 기준).
 `C:\develop` 바로 아래에는 작업 폴더를 만들지 않는다. `.worktrees/`는 gitignore 대상이라 원래 폴더의 git status에 나오지 않는다.
 
 > **원래 폴더가 다른 브랜치에 있어도 그대로 둔다.** (예: 0번이 `data/lake-pipeline`에서 미커밋 작업 중)
