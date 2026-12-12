@@ -25,6 +25,7 @@ from lake_batch import connect  # noqa: E402
 
 TEMPLATE = Path(__file__).resolve().parent / "templates" / "golden_review.html"
 TEXT_LIMIT = 1500  # 후보 조문 본문을 화면에 보여 줄 최대 글자 수
+FULL_LIMIT = 2000  # '판 전체에서 직접 찾기'용으로 넣는 조각 본문 최대 글자 수
 
 # 문항별 대조 주의점 — 진단·후보 재생성(2026-12-10)에서 확인한 것. 판정을 대신하지 않는다.
 CAUTIONS: dict[str, list[str]] = {
@@ -34,7 +35,7 @@ CAUTIONS: dict[str, list[str]] = {
     "G06": [
         "교보 약관 용어는 '유사암'이 아니라 '소액암'이에요.",
         "이 판(2026-06-29) 주계약에는 '소액암 정의' 조가 없어요. 소액암 정의는 특약마다 따로 있어요"
-        " (예: 항암방사선약물치료특약 제4조 — 후보 14위라 아래 목록에 없을 수 있어요. 직접 찾아 근거 칸에 적어 주세요).",
+        " (예: 항암방사선약물치료특약 제4조 — 후보 14위라 위 5개에 없어요. 아래 '직접 찾기'에 '소액암 정의'를 넣어 찾아 주세요).",
     ],
     "G10": [
         "2107 2025-01-01판은 2024-07-01판과 내용이 같은 중복 판이라, 후보는 2024-07-01판 조각이에요.",
@@ -75,6 +76,16 @@ def chunk_text(con, file: str, key: str) -> str:
     return (row[0] or "")[:TEXT_LIMIT] if row else ""
 
 
+def edition_chunks(con, file: str) -> list[list]:
+    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    # 후보 5개 밖의 조항도 재홍이 직접 찾을 수 있도록 판의 조각 전부를 화면에 넣는다
+    rows = con.execute(
+        "select chunk_key, heading, page, left(text, %s) from lake.chunks where file = %s order by seq",
+        [FULL_LIMIT, file],
+    ).fetchall()
+    return [list(r) for r in rows]
+
+
 def build_payload(con, golden: Path, top: int) -> dict:
     """TODO(재홍): 무엇을 왜 하는가 한 문장"""
     pilot = list(csv.DictReader(open(ROOT / "data" / "lake_pilot.csv", encoding="utf-8")))
@@ -91,12 +102,14 @@ def build_payload(con, golden: Path, top: int) -> dict:
         for e in it["editions"]:
             for h in e["hits"]:
                 h["text"] = chunk_text(con, e["target"], h["key"])
+    targets = {e["target"] for it in items for e in it["editions"] if e.get("n_chunks")}
     return {
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
         "csv_name": golden.name,
         "csv_path": str(golden),
         "header": header,
         "items": items,
+        "chunks": {t: edition_chunks(con, t) for t in sorted(targets)},
     }
 
 
