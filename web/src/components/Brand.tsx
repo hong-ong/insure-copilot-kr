@@ -30,10 +30,9 @@ export function Footer() {
           <a className="hover:text-text" href="https://github.com/hong-ong/insure-copilot-kr" target="_blank" rel="noreferrer">
             GitHub
           </a>
-          <a className="hover:text-text" href="https://github.com/hong-ong/insure-copilot-kr/blob/main/docs/planning/00-portfolio-plan.md" target="_blank" rel="noreferrer">
-            케이스 스터디(구성안)
+          <a className="hover:text-text" href="https://github.com/hong-ong/insure-copilot-kr#readme" target="_blank" rel="noreferrer">
+            진행 현황·주요 수치
           </a>
-          <span className="opacity-60">3분 영상 (준비 중)</span>
           <Link className="hover:text-text" href="/about/ai">
             AI 사용 고지
           </Link>
