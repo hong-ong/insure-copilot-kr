@@ -231,7 +231,7 @@ def test_billed_cost_above_zero_stops_immediately(lake_db, monkeypatch):
 
 
 def test_daily_budget_leaves_demo_share(lake_db, monkeypatch):
-    """하루 한도 1,000회면 배치는 700회까지만 쓰고(30% 데모용), 그 몫에 닿으면 멈춘다."""
+    """하루 한도 1,000개면 배치는 700개까지만 쓰고(30% 데모용), 그 몫에 닿으면 멈춘다. 한도는 글 수로 센다."""
     assert lake_batch.batch_budget(1000) == 700
     assert lake_batch.batch_budget(500) == 300  # 30%=150 < 최소 200 → 200을 남김
     assert lake_batch.batch_budget(150) == 0
@@ -240,8 +240,8 @@ def test_daily_budget_leaves_demo_share(lake_db, monkeypatch):
     calls: list[int] = []
     monkeypatch.setattr(lake_batch, "_embed_once", _fake_ok(calls))
     monkeypatch.setattr(lake_batch, "batch_size_for", lambda tpm, avg, cap=100: 5)
-    lake_batch.cmd_embed(_embed_args(rpd=203))  # 배치 몫 = 203 - 200 = 3회
-    assert calls == [5, 5, 5]
+    lake_batch.cmd_embed(_embed_args(rpd=212))  # 배치 몫 = 212 - 200 = 12개
+    assert calls == [5, 5, 2]  # 마지막 묶음은 남은 몫만큼 줄인다
 
 
 def test_429_stops_for_the_day_without_retry(lake_db, monkeypatch):

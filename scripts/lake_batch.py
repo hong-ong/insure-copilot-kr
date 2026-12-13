@@ -358,7 +358,7 @@ def quota_day_start(now_utc: datetime) -> datetime:
 
 
 def batch_budget(rpd: int) -> int:
-    """하루 요청 한도(RPD) 가운데 배치가 쓸 수 있는 요청 수. 30%(최소 200회)는 데모 질문용으로 남긴다."""
+    """하루 요청 한도(RPD) 가운데 배치가 쓸 수 있는 글 수. 30%(최소 200개)는 데모 질문용으로 남긴다."""
     reserve = max(DEMO_RESERVE_MIN, math.ceil(rpd * DEMO_RESERVE_RATIO))
     return max(0, rpd - reserve)
 
@@ -434,17 +434,22 @@ def _embed_once(texts: list[str]) -> tuple[list[list[float]], int]:
 
 
 def _quota_state(con, now_utc: datetime) -> tuple[int, bool]:
-    """오늘(한도 하루 기준) 배치가 보낸 요청 수와 429를 맞은 적이 있는지 돌려준다."""
+    """오늘(한도 하루 기준) 배치가 보낸 글 수와 429를 맞은 적이 있는지 돌려준다.
+
+    무료 등급의 하루 요청 한도는 호출 수가 아니라 글(조각) 수로 센다.
+    40개씩 묶어 25번 불렀더니 약 1,000개에서 하루 한도(1,000) 429가 났다 (2026-12-14).
+    """
     since = quota_day_start(now_utc)
     n, hit = con.execute(
-        "select count(*), coalesce(bool_or(http429), false) from lake.embed_log where at >= %s",
+        "select coalesce(sum(n_texts), 0), coalesce(bool_or(http429), false)"
+        " from lake.embed_log where at >= %s",
         (since,),
     ).fetchone()
     return int(n), bool(hit)
 
 
-def _check_can_call(con, args, now_utc: datetime) -> None:
-    """API를 한 번 부르기 전에 멈춰야 할 이유가 있는지 확인하고, 있으면 QuotaStop을 던진다."""
+def _check_can_call(con, args, now_utc: datetime) -> int:
+    """API를 한 번 부르기 전에 멈춰야 할 이유가 있는지 확인하고(있으면 QuotaStop), 오늘 더 보낼 수 있는 글 수를 돌려준다."""
     billed = _spent_usd(con)
     if billed > args.max_usd:
         raise QuotaStop(
@@ -456,7 +461,8 @@ def _check_can_call(con, args, now_utc: datetime) -> None:
     if hit429:
         raise QuotaStop("오늘 429를 이미 맞음 — 다음 한도 하루(KST 오후 5시 이후 첫 새벽)에 이어서")
     if used >= batch_budget(args.rpd):
-        raise QuotaStop(f"오늘 배치 몫 {batch_budget(args.rpd)}회 소진 (데모용 몫은 남겨 둠)")
+        raise QuotaStop(f"오늘 배치 몫 {batch_budget(args.rpd)}개 소진 (데모용 몫은 남겨 둠)")
+    return batch_budget(args.rpd) - used
 
 
 APPROVAL = LAKE / "approval.json"  # 재홍의 임베딩 규칙 승인 기록 (승인 전에는 파일이 없다)
@@ -526,8 +532,8 @@ def cmd_embed(args) -> int:
                     avg_tokens = sum(len(t) for _, t in rest) / len(rest) / chars_per_token
                     size = batch_size_for(args.tpm, avg_tokens)
                     now = datetime.now(UTC)
-                    _check_can_call(con, args, now)
-                    part = items[i : i + size]
+                    left = _check_can_call(con, args, now)
+                    part = items[i : i + min(size, left)]
                     i += len(part)
                     # 지난 60초에 보낸 토큰 + 이번 묶음이 한도의 75%를 넘지 않을 때까지 기다린다.
                     # 직전 요청 시작부터 57초 뒤에 보냈다가 "지난 60초" 합이 3만을 넘어 429가 났다 (2026-12-10)
@@ -688,7 +694,9 @@ if __name__ == "__main__":
     ap.add_argument(
         "--free-tier-confirmed", default="", help="AI Studio에서 결제 계정 미연결을 확인한 날짜"
     )
-    ap.add_argument("--rpd", type=int, default=0, help="AI Studio에서 확인한 임베딩 하루 요청 한도")
+    ap.add_argument(
+        "--rpd", type=int, default=0, help="임베딩 하루 요청 한도 (무료 등급은 글 수로 셈: 1,000)"
+    )
     ap.add_argument("--rpm", type=int, default=60, help="임베딩 분당 요청 한도")
     ap.add_argument("--tpm", type=int, default=30000, help="임베딩 분당 토큰 한도")
     ap.add_argument("--window", default="01-07", help="실행 시간대 KST (시작-끝 시)")
