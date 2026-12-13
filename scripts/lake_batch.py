@@ -30,6 +30,7 @@ import io
 import json
 import math
 import os
+import re
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -307,7 +308,9 @@ def cmd_parse(args) -> None:
                 print(f"  {done}/{len(todo)} · {time.time() - started:,.0f}초", flush=True)
 
 
-def _pending_texts(con, pilot: bool, limit: int) -> list[tuple[str, str]]:
+def _pending_texts(
+    con, pilot: bool, limit: int, only: list[str] | None = None
+) -> list[tuple[str, str]]:
     """아직 벡터가 없는 임베딩 글을 (해시, 글) 목록으로 가져온다. 같은 글은 하나만, 저장된 조각에서 글을 다시 만든다."""
     from types import SimpleNamespace
 
@@ -315,14 +318,18 @@ def _pending_texts(con, pilot: bool, limit: int) -> list[tuple[str, str]]:
                   c.section, c.chapter, c.heading, c.text
            from lake.chunks c join lake.files f using (file)
            where f.status = 'parsed'
-             and f.hangul_score >= 0.9                -- 규칙 3: 인식률 90% 이상만 (보류 판 제외)
+             and f.hangul_score >= 0.9                -- 규칙 3: 인식률 90퍼센트 이상만 (보류 판 제외)
              and f.file not like '%%변경대비%%'         -- 규칙 1: 변경대비표는 목록에만
              and not exists (select 1 from lake.vectors v where v.text_hash = c.text_hash)""" + (
         " and f.pilot" if pilot else ""
     )
+    params: tuple = ()
+    if only is not None:
+        q += " and c.text_hash = any(%s)"
+        params = (only,)
     out = []
     for h, product, section, chapter, heading, text in con.execute(
-        q + f" limit {limit}"
+        q + f" limit {limit}", params
     ).fetchall():
         c = SimpleNamespace(section=section, chapter=chapter, heading=heading, text=text)
         out.append((h, lake_embedding_text(product, c)))
@@ -388,6 +395,25 @@ def _is_rate_limited(e: Exception) -> bool:
     """오류가 속도·하루 한도 초과(429)인지 본다."""
     msg = str(e)
     return "429" in msg or "RESOURCE_EXHAUSTED" in msg or "RateLimit" in type(e).__name__
+
+
+MAX_MINUTE_RETRIES = 5  # 분당 429가 연달아 이만큼 나면 분당 한도가 아닌 것으로 보고 그날 멈춘다
+
+
+def classify_429(msg: str) -> tuple[str, float]:
+    """429 오류 글에서 한도 종류(minute·day·unknown)와 안내된 대기 초를 뽑는다.
+
+    분당 한도면 기다렸다 계속하고, 하루 한도·모르는 한도면 그날 멈추기 위해서다 (재홍 결정 2026-12-13).
+    """
+    m = re.search(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"', msg) or re.search(
+        r"retry in (\d+(?:\.\d+)?)\s*s", msg, re.IGNORECASE
+    )
+    delay = float(m.group(1)) if m else 0.0
+    if "PerDay" in msg:
+        return "day", delay
+    if "PerMinute" in msg:
+        return "minute", delay or 60.0
+    return "unknown", delay
 
 
 def _embed_once(texts: list[str]) -> tuple[list[list[float]], int]:
@@ -479,10 +505,16 @@ def cmd_embed(args) -> int:
     chars_per_token = MEASURED_CHARS_PER_TOKEN_EMBED
     recent: list[tuple[float, int]] = []  # (요청 시작 시각, 토큰) — 지난 60초 합을 보려고
     min_gap = 60.0 / max(args.rpm, 1)
+    minute_retries = 0  # 분당 429로 같은 묶음을 연달아 다시 보낸 횟수
+    only = None
+    if getattr(args, "hashes", ""):  # 모델 비교처럼 정해 둔 조각만 임베딩할 때
+        only = [
+            h.strip() for h in Path(args.hashes).read_text(encoding="utf-8").split() if h.strip()
+        ]
     with connect() as con:
         try:
             while True:
-                items = _pending_texts(con, args.pilot, 2000)
+                items = _pending_texts(con, args.pilot, 2000, only)
                 if not items:
                     print(f"임베딩할 조각 없음 · 이번 실행 {total_new}개", flush=True)
                     break
@@ -508,15 +540,29 @@ def cmd_embed(args) -> int:
                         vecs, tokens = _embed_once([t for _, t in part])
                     except Exception as e:
                         limited = _is_rate_limited(e)
+                        kind, delay = classify_429(str(e)) if limited else ("", 0.0)
+                        # 분당 한도 429는 그날 멈춤 표시(http429)를 남기지 않는다 — 기다렸다 같은 묶음을 다시 보낸다
+                        minute = kind == "minute" and minute_retries < MAX_MINUTE_RETRIES
                         con.execute(
                             "insert into lake.embed_log (n_texts, tokens, usd, est_paid_usd, http429, error)"
                             " values (%s,0,0,0,%s,%s)",
                             (
                                 len(part),
-                                limited,
-                                str(e)[:2000],
+                                limited and not minute,
+                                ("[분당 429 — 기다렸다 계속] " if minute else "") + str(e)[:2000],
                             ),  # 한도 종류(분·일)를 알 수 있게 길게 남긴다
                         )
+                        if minute:
+                            minute_retries += 1
+                            wait = delay + 5
+                            print(
+                                f"  분당 한도 429 — {wait:.0f}초 기다렸다 계속 ({minute_retries}/{MAX_MINUTE_RETRIES})",
+                                flush=True,
+                            )
+                            i -= len(part)
+                            recent.clear()
+                            time.sleep(wait)
+                            continue
                         raise QuotaStop(
                             (
                                 "429 — 오늘은 여기서 멈춤: "
@@ -525,6 +571,7 @@ def cmd_embed(args) -> int:
                             )
                             + str(e)[:160]
                         ) from e
+                    minute_retries = 0
                     if tokens:
                         chars_per_token = sum(len(t) for _, t in part) / tokens
                     else:
@@ -650,6 +697,7 @@ if __name__ == "__main__":
         action="store_true",
         help="시간대 제한 없이 (파일럿처럼 사용자가 따로 승인한 경우만)",
     )
+    ap.add_argument("--hashes", default="", help="이 파일에 적힌 text_hash만 임베딩 (모델 비교용)")
     a = ap.parse_args()
     {
         "init": cmd_init,

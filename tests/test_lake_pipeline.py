@@ -320,3 +320,17 @@ def test_wait_token_window_waits_until_last_minute_fits():
     recent = [(clock[0], 1_000)]
     lake_batch.wait_token_window(recent, 20_000, 22_500, lambda: clock[0], sleep)
     assert len(slept) == 1  # 합이 예산 안이면 바로 보낸다
+
+
+def test_classify_429_tells_minute_from_day():
+    """분당 한도 429는 기다릴 시간과 함께 minute, 하루 한도는 day, 단서가 없으면 unknown으로 본다."""
+    minute = (
+        'litellm.RateLimitError: 429 RESOURCE_EXHAUSTED "quotaId": '
+        '"EmbedContentTokensPerMinutePerProjectPerModel-FreeTier" ... "retryDelay": "52s"'
+    )
+    assert lake_batch.classify_429(minute) == ("minute", 52.0)
+    day = '429 "quotaId": "EmbedContentRequestsPerDayPerProjectPerModel-FreeTier" retry in 3600s'
+    assert lake_batch.classify_429(day) == ("day", 3600.0)
+    assert lake_batch.classify_429("429 Too Many Requests") == ("unknown", 0.0)
+    # 분당인데 대기 시간이 안 적혀 있으면 1분을 기다린다
+    assert lake_batch.classify_429('"quotaId": "x-PerMinute-y"') == ("minute", 60.0)

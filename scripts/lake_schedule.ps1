@@ -25,11 +25,11 @@ if (-not $Confirmed -or $Rpd -le 0) {
     Write-Output "등록 거부: -Confirmed(결제 미연결 확인 날짜)와 -Rpd(AI Studio 하루 요청 한도)가 필요합니다."
     exit 1
 }
-$start = "C:\develop\AIPM8~1\scripts\lake_start.ps1"
+$start = "C:\develop\gaon-ax\scripts\lake_start.ps1"
 $batch = "run --free-tier-confirmed $Confirmed --rpd $Rpd --rpm $Rpm --tpm $Tpm --window 01-07"
 $action = New-ScheduledTaskAction -Execute "powershell.exe" `
     -Argument "-NoProfile -ExecutionPolicy Bypass -File $start `"$batch`"" `
-    -WorkingDirectory "C:\develop\AIPM8~1"
+    -WorkingDirectory "C:\develop\gaon-ax"
 $trigger = New-ScheduledTaskTrigger -Daily -At "01:00"
 # 노트북 배터리여도 돌고, 6시간 넘게 붙잡지 않는다 (배치는 07시에 스스로 멈춤)
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `

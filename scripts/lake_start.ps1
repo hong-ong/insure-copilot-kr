@@ -14,7 +14,7 @@ param([string]$Batch = "")
 $pgbin = "E:\insure-copilot-data\_tools\pgsql\bin"
 $pgdata = "E:\insure-copilot-data\pgdata"
 $lake = "E:\insure-copilot-data\lake"
-$repo = "C:\develop\AIPM8~1"   # 한글 경로 함정 회피용 8.3 짧은 경로
+$repo = "C:\develop\gaon-ax"   # 영문 경로(2026-12-13 폴더 이름 변경)
 
 function Start-Detached([string]$cmd) {
     $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd; CurrentDirectory = $repo }
