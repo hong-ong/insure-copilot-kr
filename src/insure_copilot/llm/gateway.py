@@ -36,7 +36,7 @@ class LLMResult:
     trace_id: str = field(default_factory=lambda: uuid.uuid4().hex)
 
     def add(self, other: LLMResult) -> None:
-        """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+        """다른 호출의 토큰·비용·지연을 더해, 여러 번 호출한 작업의 총 사용량을 한 결과로 보게 한다."""
         self.prompt_tokens += other.prompt_tokens
         self.completion_tokens += other.completion_tokens
         self.cost_usd += other.cost_usd
@@ -44,7 +44,7 @@ class LLMResult:
 
 
 def estimate_cost(prompt_tokens: int, completion_tokens: int) -> float:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """토큰 수를 환산 단가로 곱해 달러 비용을 계산해, 무료 티어에서도 상용 전환 시 비용을 보여 준다."""
     # 무료 티어라 실제 청구는 0원이지만, 상용 전환 시 비용을 보여주기 위해 환산 단가로 계산한다.
     return (
         prompt_tokens * settings.price_input_per_m + completion_tokens * settings.price_output_per_m
@@ -61,7 +61,7 @@ def complete(
     trace_name: str = "chat",
     trace_id: str | None = None,
 ) -> LLMResult:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """주 모델로 LLM을 호출하고 실패하면 fallback 모델로 다시 시도해, 한 모델 장애에도 답변이 나가고 비용·지연이 기록되게 한다."""
     models = [model or settings.default_model, settings.fallback_model]
     last_error: Exception | None = None
     trace_id = trace_id or uuid.uuid4().hex
@@ -104,13 +104,13 @@ def complete(
 
 
 def complete_json(messages: list[dict[str, Any]], **kwargs: Any) -> tuple[dict, LLMResult]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """JSON 모드로 LLM을 호출하고 응답을 dict로 풀어, 구조화된 출력이 필요한 곳에서 바로 쓰게 한다."""
     result = complete(messages, json_mode=True, **kwargs)
     return parse_json(result.text), result
 
 
 def parse_json(text: str) -> dict:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """코드 블록·앞뒤 설명이 섞인 LLM 응답에서 JSON 객체만 꺼내고, 깨졌으면 빈 dict를 돌려 호출부가 멈추지 않게 한다."""
     text = text.strip()
     fenced = re.search(r"```(?:json)?\s*(.*?)```", text, re.S)
     if fenced:
@@ -125,7 +125,7 @@ def parse_json(text: str) -> dict:
 
 
 def embed(texts: list[str], *, task: str = "RETRIEVAL_DOCUMENT") -> list[list[float]]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """문서 문장들을 50개씩 묶어 임베딩해, 호출 횟수를 줄이면서 검색용 벡터를 만든다."""
     vectors: list[list[float]] = []
     batch = 50
     for i in range(0, len(texts), batch):
@@ -141,5 +141,5 @@ def embed(texts: list[str], *, task: str = "RETRIEVAL_DOCUMENT") -> list[list[fl
 
 
 def embed_query(text: str) -> list[float]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """질문 한 건을 검색 질의용(RETRIEVAL_QUERY) 벡터로 바꿔, 문서 벡터와 비교할 수 있게 한다."""
     return embed([text], task="RETRIEVAL_QUERY")[0]

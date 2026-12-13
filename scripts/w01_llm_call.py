@@ -16,7 +16,7 @@ PROMPT = "실손의료보험에서 '실손'은 무엇을 뜻하나요? 한 문�
 
 
 def call_cloud_model(prompt: str, model: str = settings.default_model) -> str:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """LiteLLM으로 설정의 클라우드 모델에 프롬프트를 보내 응답 글만 돌려줘, LLM 호출 한 번의 기본 흐름을 확인한다."""
     resp = litellm.completion(
         model=model,
         messages=[{"role": "user", "content": prompt}],

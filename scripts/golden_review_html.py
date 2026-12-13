@@ -68,7 +68,7 @@ COMMON_CAUTIONS = {
 
 
 def chunk_text(con, file: str, key: str) -> str:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """판 파일에서 조항 키에 해당하는 조각 본문을 길이 제한까지 가져와, 판정 화면에 후보 원문을 보여 준다."""
     row = con.execute(
         "select text from lake.chunks where file = %s and chunk_key = %s order by seq limit 1",
         [file, key],
@@ -77,7 +77,7 @@ def chunk_text(con, file: str, key: str) -> str:
 
 
 def edition_chunks(con, file: str) -> list[list]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """판의 조각 전부를 가져와, 후보 밖의 조항도 재홍이 판정 화면에서 직접 찾을 수 있게 한다."""
     # 후보 5개 밖의 조항도 재홍이 직접 찾을 수 있도록 판의 조각 전부를 화면에 넣는다
     rows = con.execute(
         "select chunk_key, heading, page, left(text, %s) from lake.chunks where file = %s order by seq",
@@ -87,7 +87,7 @@ def edition_chunks(con, file: str) -> list[list]:
 
 
 def build_payload(con, golden: Path, top: int) -> dict:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """골든셋 문항의 후보·주의사항·원문·판 조각을 한 데이터로 모아, HTML 판정 화면에 넣을 준비를 한다."""
     pilot = list(csv.DictReader(open(ROOT / "data" / "lake_pilot.csv", encoding="utf-8")))
     with open(golden, encoding="utf-8", newline="") as f:
         reader = csv.DictReader(f)
@@ -114,13 +114,13 @@ def build_payload(con, golden: Path, top: int) -> dict:
 
 
 def render(payload: dict) -> str:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """판정 데이터를 JSON으로 HTML 템플릿에 끼워 넣어, 파일 하나로 열리는 판정 화면을 만든다."""
     data = json.dumps(payload, ensure_ascii=False, default=str).replace("</", "<\\/")
     return TEMPLATE.read_text(encoding="utf-8").replace("/*__DATA__*/null", data)
 
 
 def main() -> None:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """골든셋 CSV로 판정 데이터를 만들어 HTML 판정 화면 파일을 저장한다."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--golden", default=str(ROOT / "eval" / "golden" / "golden_v0_draft.csv"))
     ap.add_argument("--out", default=str(ROOT / "eval" / "results" / "golden_review_v0.html"))

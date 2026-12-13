@@ -46,7 +46,7 @@ TRAINING_REQUIRED_HOURS = 12  # 연간 보수교육 의무 시간(가상 기준)
 
 
 def build_mart(path: str | Path) -> Path:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """고정 시드로 지점·설계사·계약 가상 데이터를 만들어 DuckDB 마트를 새로 짓고, GenBI 지표가 매번 같은 결과로 검증되게 한다."""
     from faker import Faker
 
     path = Path(path)
@@ -164,7 +164,7 @@ def build_mart(path: str | Path) -> Path:
 
 
 def _bulk(con: duckdb.DuckDBPyConnection, table: str, rows: list[tuple]) -> None:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """여러 행을 임시 CSV로 써서 한 번에 읽어 들여, 한 행씩 넣는 것보다 빠르게 테이블을 채운다."""
     # executemany는 한 행씩 넣어 느리다 → 임시 CSV로 쓰고 한 번에 읽어 들인다
     with tempfile.NamedTemporaryFile(
         "w", suffix=".csv", delete=False, newline="", encoding="utf-8"

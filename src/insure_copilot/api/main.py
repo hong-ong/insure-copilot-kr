@@ -50,7 +50,7 @@ DOC_TYPES = {"law", "terms", "case", "internal"}
 
 @app.get("/health")
 def health() -> dict:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """서버가 살아 있는지와 현재 기본 모델을 알려, 배포 후 상태 확인과 모니터링에 쓴다."""
     return {"ok": True, "model": settings.default_model}
 
 
@@ -59,7 +59,7 @@ def health() -> dict:
 
 @app.get("/me")
 def me(ctx: UserContext = Depends(current_user)) -> dict:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """로그인한 사용자의 프로필과 데모 계정의 오늘 사용량을 돌려줘, 화면이 역할·남은 질문 수에 맞게 그려지게 한다."""
     used = demo_usage_today(ctx.user_id) if ctx.profile.get("is_demo") else None
     return {
         "profile": ctx.profile,
@@ -80,7 +80,7 @@ DEMO_PROFILES = {
 
 @app.post("/demo/start")
 def demo_start(body: DemoStart, ctx: UserContext = Depends(current_user)) -> dict:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """익명 체험 사용자에게 고른 데모 역할의 프로필을 붙여, 가입 없이 역할별 화면을 체험하게 한다."""
     # 데모 역할은 '익명 로그인' 사용자만 받을 수 있다 → 가입 회원이 스스로 법무·관리자 권한을 얻는 길을 막는다
     if not ctx.profile.get("is_anonymous"):
         raise HTTPException(403, "데모 역할은 데모 체험 계정에서만 선택할 수 있어요.")
@@ -102,7 +102,7 @@ class Onboarding(BaseModel):
 
 @app.post("/onboarding")
 def onboarding(body: Onboarding, ctx: UserContext = Depends(current_user)) -> dict:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """가입 회원의 팀·이름을 저장하고 팀에 맞는 일반 역할을 정해, 법무·관리자 권한은 스스로 얻지 못하게 한다."""
     if ctx.profile.get("is_demo"):
         raise HTTPException(400, "데모 계정은 온보딩이 필요 없어요.")
     if body.team not in TEAMS:
@@ -118,7 +118,7 @@ def onboarding(body: Onboarding, ctx: UserContext = Depends(current_user)) -> di
 
 @app.post("/notice/agree")
 def agree_notice(ctx: UserContext = Depends(current_user)) -> dict:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """사용자가 AI 사용 고지에 동의한 시각을 기록해, 동의 전에는 질문할 수 없게 하는 근거로 쓴다."""
     now = datetime.now(UTC).isoformat()
     db.service().table("profiles").update({"ai_notice_agreed_at": now}).eq(
         "id", ctx.user_id
@@ -136,7 +136,7 @@ class ChatRequest(BaseModel):
 
 @app.post("/chat")
 def chat(body: ChatRequest, ctx: UserContext = Depends(current_user)) -> dict:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """AI 고지 동의를 확인한 뒤 질문을 오케스트레이터로 넘기고, 데모 한도 초과·권한 오류를 알맞은 HTTP 오류로 바꿔 돌려준다."""
     if not ctx.profile.get("ai_notice_agreed_at"):
         raise HTTPException(428, "AI 사용 고지에 먼저 동의해 주세요.")
     try:
@@ -173,7 +173,7 @@ def metrics_compute(body: MetricCompute, ctx: UserContext = Depends(current_user
 
 
 def _safe_name(name: str) -> str:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """파일 이름에서 위험한 문자를 바꾸고 길이를 줄여, 저장소 경로로 안전하게 쓰게 한다."""
     stem = re.sub(r"[^\w.\-가-힣]", "_", name)[-80:]
     return stem or "file"
 
@@ -191,7 +191,7 @@ def upload_document(
     effective_from: str | None = Form(None),
     ctx: UserContext = Depends(require_member),
 ) -> dict:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """업로드 파일의 크기·종류·적용일·새 판 권한을 검사한 뒤 문서 행과 원본을 저장하고, 파싱은 백그라운드로 돌려 바로 응답한다."""
     data = file.file.read()
     if len(data) > settings.max_upload_bytes:
         raise HTTPException(413, "파일은 10MB 이하만 올릴 수 있어요.")
@@ -243,7 +243,7 @@ def upload_document(
 
 
 def _run_pipeline(document_id: str, file_name: str, data: bytes, doc_type: str) -> None:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """업로드 문서의 파싱·적재 파이프라인을 실행하고, 실패하면 문서를 반려 상태로 바꾸고 오류를 기록해 화면에서 보이게 한다."""
     try:
         pipeline.process_upload(document_id, file_name, data, doc_type)
     except Exception as e:  # 파이프라인 오류도 화면에 보이게 기록
@@ -260,7 +260,7 @@ def _run_pipeline(document_id: str, file_name: str, data: bytes, doc_type: str) 
 
 
 def _own_document(ctx: UserContext, document_id: str) -> dict:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """문서를 찾아 업로더 본인이나 AX 관리자인지 확인해, 남이 올린 문서를 처리하지 못하게 한다."""
     rows = db.service().table("documents").select("*").eq("id", document_id).execute().data
     if not rows:
         raise HTTPException(404, "문서를 찾지 못했어요.")
@@ -274,7 +274,7 @@ def _own_document(ctx: UserContext, document_id: str) -> dict:
 def force_activate(
     document_id: str, background: BackgroundTasks, ctx: UserContext = Depends(require_member)
 ) -> dict:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """품질 판정에서 보류된 내 문서를 '그래도 등록'하되, 바로 검색에 넣지 않고 법무 검토 대기로 보낸다."""
     doc = _own_document(ctx, document_id)
     if doc["status"] != "held":
         raise HTTPException(400, "보류 상태 문서만 '그래도 등록'할 수 있어요.")
@@ -286,7 +286,7 @@ def force_activate(
 
 @app.delete("/documents/{document_id}")
 def cancel_document(document_id: str, ctx: UserContext = Depends(require_member)) -> dict:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """보류·반려·법무 검토 대기 중인 내 문서를 원본 파일과 함께 지워, 잘못 올린 문서를 취소하게 한다."""
     doc = _own_document(ctx, document_id)
     if doc["status"] not in ("held", "rejected", "pending_legal"):
         raise HTTPException(400, "보류·반려·법무 검토 대기 문서만 취소할 수 있어요.")
@@ -299,7 +299,7 @@ def cancel_document(document_id: str, ctx: UserContext = Depends(require_member)
 
 @app.get("/documents/{document_id}/download")
 def download_url(document_id: str, ctx: UserContext = Depends(current_user)) -> dict:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """사용자 권한(RLS)으로 볼 수 있는 문서인지 확인한 뒤 5분짜리 서명 URL을 만들어, 원본 파일을 안전하게 내려받게 한다."""
     rows = (
         ctx.client.table("documents")
         .select("storage_path, file_name")
@@ -353,7 +353,7 @@ def legal_reject(
 
 
 def _impacted(document_id: str) -> tuple[list[dict], list[dict]]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """개정된 조항을 근거로 인용했던 개정 전 답변들을 찾아, 다시 확인이 필요한 답변과 사용자를 골라낸다."""
     sb = db.service()
     diffs = (
         sb.table("document_diffs").select("*").eq("new_document_id", document_id).execute().data
@@ -400,7 +400,7 @@ def _impacted(document_id: str) -> tuple[list[dict], list[dict]]:
 
 @app.get("/documents/{document_id}/impact")
 def impact(document_id: str, ctx: UserContext = Depends(require_role("legal", "ax_admin"))) -> dict:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """법무·관리자에게 개정으로 바뀐 조항과 영향받는 기존 답변 목록을 보여 준다."""
     diffs, items = _impacted(document_id)
     return {"changed_clauses": [d["heading"] for d in diffs], "messages": items}
 
@@ -409,7 +409,7 @@ def impact(document_id: str, ctx: UserContext = Depends(require_role("legal", "a
 def notify_impact(
     document_id: str, ctx: UserContext = Depends(require_role_write("legal", "ax_admin"))
 ) -> dict:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """개정으로 근거 조항이 바뀐 답변을 받았던 사용자들에게 알림을 보내, 예전 답변을 다시 확인하게 한다."""
     diffs, items = _impacted(document_id)
     users = {i["user_id"] for i in items}
     if users:
@@ -438,7 +438,7 @@ class InquiryCreate(BaseModel):
 
 @app.post("/inquiries")
 def create_inquiry(body: InquiryCreate, ctx: UserContext = Depends(current_user)) -> dict:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """내가 받은 AI 답변과 그 직전 질문을 묶어 법무팀 문의로 등록해, AI가 판단할 수 없는 건을 사람에게 넘긴다."""
     sb = db.service()
     msg = sb.table("messages").select("*").eq("id", body.message_id).single().execute().data
     if not msg or msg["user_id"] != ctx.user_id:
@@ -479,7 +479,7 @@ def answer_inquiry(
     body: InquiryAnswer,
     ctx: UserContext = Depends(require_role_write("legal", "ax_admin")),
 ) -> dict:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """법무팀 답변을 개인정보 마스킹 후 저장하고 문의한 사용자에게 알림을 보낸다."""
     sb = db.service()
     row = (
         sb.table("legal_inquiries")
@@ -516,7 +516,7 @@ def review_feedback(
     body: FeedbackReview,
     ctx: UserContext = Depends(require_role_write("legal", "ax_admin")),
 ) -> dict:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """법무·관리자가 사용자 피드백을 검토 완료로 바꾸고 정답과 골든셋 승격 여부를 기록해, 품질 개선 재료로 쓴다."""
     row = (
         db.service()
         .table("feedback")
@@ -549,7 +549,7 @@ class MeetingCreate(BaseModel):
 
 @app.post("/meetings")
 def create_meeting(body: MeetingCreate, ctx: UserContext = Depends(require_member)) -> dict:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """회의 원문을 마스킹한 뒤 AI로 요약하고 참석자를 채워 회의록 초안으로 저장한다."""
     masked = mask(body.raw_text)
     summary, _ = meeting_ai.summarize(masked.text, body.title)
     attendees = body.attendees or meeting_ai.detect_speakers(masked.text)
@@ -582,7 +582,7 @@ class MeetingUpdate(BaseModel):
 
 
 def _own_meeting(ctx: UserContext, meeting_id: str) -> dict:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """회의록을 찾아 작성자 본인인지 확인해, 남의 회의록을 고치거나 확정하지 못하게 한다."""
     rows = db.service().table("meetings").select("*").eq("id", meeting_id).execute().data
     if not rows or rows[0]["created_by"] != ctx.user_id:
         raise HTTPException(404, "회의록을 찾지 못했어요.")
@@ -593,7 +593,7 @@ def _own_meeting(ctx: UserContext, meeting_id: str) -> dict:
 def update_meeting(
     meeting_id: str, body: MeetingUpdate, ctx: UserContext = Depends(require_member)
 ) -> dict:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """확정 전인 내 회의록에서 보낸 항목만 고쳐, 확정된 기록은 바뀌지 않게 한다."""
     meeting = _own_meeting(ctx, meeting_id)
     if meeting["status"] == "confirmed":
         raise HTTPException(400, "확정된 회의록은 수정할 수 없어요.")
@@ -606,7 +606,7 @@ def update_meeting(
 def confirm_meeting(
     meeting_id: str, background: BackgroundTasks, ctx: UserContext = Depends(require_member)
 ) -> dict:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """내 회의록을 확정하고 문서로 등록해 백그라운드에서 적재하게 해, 확정된 회의 내용도 검색 근거가 되게 한다."""
     meeting = _own_meeting(ctx, meeting_id)
     if meeting["status"] == "confirmed":
         raise HTTPException(400, "이미 확정된 회의록이에요.")
@@ -650,7 +650,7 @@ def confirm_meeting(
 
 
 def _pct(values: list[int], q: float) -> int:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """정렬한 값에서 q 위치의 값을 골라, 응답 시간 p50·p95 같은 백분위수를 계산한다."""
     if not values:
         return 0
     values = sorted(values)
@@ -659,7 +659,7 @@ def _pct(values: list[int], q: float) -> int:
 
 @app.get("/admin/ops")
 def admin_ops(days: int = 7, ctx: UserContext = Depends(require_role("ax_admin"))) -> dict:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """최근 N일의 답변·피드백·파싱 기록을 모아 경로·모델·역할·일자별 사용량과 비용·지연을 집계해, AX 관리자 운영 화면에 보여 준다."""
     sb = db.service()
     since = (datetime.now(UTC) - timedelta(days=max(1, min(days, 90)))).isoformat()
     msgs = (
@@ -715,7 +715,7 @@ def admin_ops(days: int = 7, ctx: UserContext = Depends(require_role("ax_admin")
     )
 
     def agg(rows: list[dict]) -> dict:
-        """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+        """답변 묶음 하나의 질문 수·토큰·비용·p50/p95 지연을 계산해, 그룹별 운영 지표를 같은 모양으로 만든다."""
         lat = [r["latency_ms"] or 0 for r in rows]
         return {
             "queries": len(rows),

@@ -81,7 +81,7 @@ MEETING = ("meeting-2026-10-12-product-tf.txt", "상품개정 TF 정기회의", 
 
 
 def upload(file_name: str, row: dict) -> str:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """샘플 문서를 실제 업로드와 같은 파이프라인으로 적재하고, 통과한 문서는 법무 승인을 시스템이 대신 기록해 검색에 반영한다."""
     sb = db.service()
     data = (SAMPLES / file_name).read_bytes()
     row = {
@@ -108,7 +108,7 @@ SAMPLE_EMAIL = "sample-agent@gaon-ax.invalid"
 
 
 def _sample_user() -> str:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """가상 샘플 설계사 계정을 찾거나 만들어, 시연용 대화·문의 기록의 주인으로 쓴다."""
     sb = db.service()
     for u in sb.auth.admin.list_users():
         if u.email == SAMPLE_EMAIL:
@@ -131,7 +131,7 @@ def _sample_user() -> str:
 
 
 def _conversation(user_id: str, at: str, question: str, answer: dict, cites: list[dict]) -> str:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """샘플 사용자의 질문·답변·인용을 지정한 시각으로 DB에 넣어, 과거에 받은 답변 기록을 만든다."""
     sb = db.service()
     conv = (
         sb.table("conversations")
@@ -173,7 +173,7 @@ def _conversation(user_id: str, at: str, question: str, answer: dict, cites: lis
 
 
 def seed_activity(old_terms_id: str) -> None:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """개정 전 약관을 인용한 과거 답변 같은 시연용 활동 기록을 넣어, 개정 영향 분석 등의 화면이 처음부터 동작해 보이게 한다."""
     sb = db.service()
     uid = _sample_user()
     chunk = (
@@ -240,7 +240,7 @@ def seed_activity(old_terms_id: str) -> None:
 
 
 def reset() -> None:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """샘플 사용자와 시스템이 올린 문서·파일·샘플 회의록을 지워, 시드를 처음부터 다시 넣을 수 있게 한다."""
     sb = db.service()
     for u in sb.auth.admin.list_users():
         if u.email == SAMPLE_EMAIL:
@@ -259,7 +259,7 @@ def reset() -> None:
 
 
 def main() -> int:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """가상 데이터 마트를 만들고 샘플 문서·활동 기록을 순서대로 넣어 데모 환경을 준비한다."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--reset", action="store_true")
     args = parser.parse_args()

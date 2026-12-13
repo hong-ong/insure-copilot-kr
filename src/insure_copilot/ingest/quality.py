@@ -44,7 +44,7 @@ class QualityReport:
     diversity: float = 1.0
 
     def to_dict(self) -> dict:
-        """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+        """품질 판정 결과를 반올림한 dict로 바꿔, DB 저장과 화면 표시에 쓴다."""
         return {
             "score": round(self.score, 4),
             "total_words": self.total_words,
@@ -57,7 +57,7 @@ class QualityReport:
 
 
 def is_broken_char(ch: str) -> bool:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """글꼴 매핑 깨짐·제어문자·한글 사이 라틴 확장 문자 같은 깨진 글자인지 판정해, 추출 품질 점수의 기준으로 쓴다."""
     if ch == "�":
         return True
     cat = unicodedata.category(ch)
@@ -72,7 +72,7 @@ def is_broken_char(ch: str) -> bool:
 
 @lru_cache(maxsize=1)
 def _kiwi():
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """형태소 분석기 Kiwi를 켜도 되면 불러오고 아니면 None을 돌려, 메모리가 작은 서버에서는 규칙 기반 판정만 쓰게 한다."""
     # Kiwi 기본 모델은 메모리를 약 500MB 쓴다(실측 2026-10-19). 512MB 무료 서버에서는 KIWI_ENABLED=false 로 끄고
     # 깨진 문자·같은 음절 반복·글자 다양성 규칙만으로 판정한다 (글꼴 깨진 PDF는 이 규칙들로 잡힌다).
     if os.getenv("KIWI_ENABLED", "true").lower() in ("0", "false", "no"):
@@ -86,7 +86,7 @@ def _kiwi():
 
 
 def _unknown_ratio(words: list[str]) -> list[float]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """어절마다 Kiwi가 모르는 형태소(UN)의 비율을 계산해, 사전에 없는 깨진 어절을 찾아낸다."""
     kiwi = _kiwi()
     if kiwi is None or not words:
         return [0.0] * len(words)
@@ -104,7 +104,7 @@ _REPEAT = re.compile(r"([가-힣])\1{2,}")  # 같은 음절 3번 이상 반복 (
 
 
 def syllable_diversity(text: str, window: int = 500) -> float:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """구간별로 서로 다른 한글 음절 수를 기대치와 비교해, 같은 글자만 반복되는 깨진 추출을 잡아낸다."""
     syllables = _HANGUL_SYLLABLE.findall(text)
     if not syllables:
         return 0.0
@@ -119,7 +119,7 @@ def syllable_diversity(text: str, window: int = 500) -> float:
 
 
 def hangul_recognition(text: str, sample_limit: int = 20000) -> QualityReport:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """한글 어절 중 깨지지 않은 어절의 비율로 점수를 매겨, 파싱 결과를 그대로 써도 되는지 판단하게 한다."""
     words = text.split()
     candidates: list[str] = []
     broken: list[str] = []
@@ -163,7 +163,7 @@ def hangul_recognition(text: str, sample_limit: int = 20000) -> QualityReport:
 
 
 def judge(score: float, approve: float, hold: float) -> str:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """품질 점수를 승인·보류 기준과 비교해 approved/held/rejected 중 하나로 정해, 적재 여부를 자동으로 나눈다."""
     if score >= approve:
         return "approved"
     if score >= hold:

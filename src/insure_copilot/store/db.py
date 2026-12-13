@@ -18,7 +18,7 @@ class NotConfigured(RuntimeError):
 
 
 def _check() -> None:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """Supabase 접속 정보가 .env에 있는지 먼저 확인해, 설정 누락을 알아보기 쉬운 오류로 알려 준다."""
     if not (settings.supabase_url and settings.supabase_anon_key and settings.supabase_service_key):
         raise NotConfigured(
             "SUPABASE_URL / SUPABASE_ANON_KEY / SUPABASE_SERVICE_ROLE_KEY 를 .env에 넣어 주세요."
@@ -27,13 +27,13 @@ def _check() -> None:
 
 @lru_cache(maxsize=1)
 def service() -> Client:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """서비스 키로 RLS를 우회하는 관리자용 클라이언트를 만들어, 적재·관리 작업에만 쓰게 한다."""
     _check()
     return create_client(settings.supabase_url, settings.supabase_service_key)
 
 
 def as_user(access_token: str) -> Client:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """로그인한 사용자의 토큰을 실은 클라이언트를 만들어, DB가 그 사용자의 권한(RLS)으로만 데이터를 보여 주게 한다."""
     _check()
     return create_client(
         settings.supabase_url,
