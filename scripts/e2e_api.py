@@ -17,7 +17,7 @@ API = "http://localhost:8000"
 
 
 def demo_login(role: str) -> str:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """익명 가입으로 토큰을 받고 데모 역할 선택과 AI 고지 동의까지 마쳐, 역할별 시나리오를 바로 실행할 수 있게 한다."""
     r = httpx.post(
         f"{settings.supabase_url}/auth/v1/signup",
         headers={"apikey": settings.supabase_anon_key},
@@ -33,7 +33,7 @@ def demo_login(role: str) -> str:
 
 
 def ask(token: str, q: str, conv: str | None = None) -> dict:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """배포된 API에 질문을 보내고 경로·거절 여부·응답 시간·인용을 출력해, 답변이 기대대로 나오는지 눈으로 확인하게 한다."""
     t = time.time()
     r = httpx.post(
         f"{API}/chat",
@@ -54,7 +54,7 @@ def ask(token: str, q: str, conv: str | None = None) -> dict:
 
 
 def main() -> int:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """설계사·법무팀 데모 계정으로 대표 질문(RAG·거절·지표·권한)을 차례로 보내, 배포 후 전체 흐름이 동작하는지 점검한다."""
     print("== 설계사 데모")
     agent = demo_login("agent")
     d = ask(agent, "실비로 도수치료 몇 번까지 돼?")

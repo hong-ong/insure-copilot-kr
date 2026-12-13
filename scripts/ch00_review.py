@@ -26,7 +26,7 @@ SEED = 20261117
 
 
 def norm_name(s: str) -> str:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """특약 이름에서 목차 점선·쪽번호·표기 차이를 지워, 목차의 이름과 본문에서 찾은 이름을 비교할 수 있게 한다."""
     s = re.sub(r"\.{2,}.*$|·{2,}.*$|\s\d+$", "", s)  # 목차 점선·쪽번호
     s = s.replace("(무)", "무배당").replace("약관", "")
     s = re.sub(r"\s+", "", s)
@@ -36,7 +36,7 @@ def norm_name(s: str) -> str:
 
 
 def toc_riders(front: str) -> list[str]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """약관 앞부분(목차)에서 특약 이름 줄을 골라 정규화한 목록을 만들어, 파싱이 찾은 특약과 대조할 기준으로 쓴다."""
     names = []
     for line in front.split("\n"):
         line = line.strip()
@@ -53,7 +53,7 @@ def toc_riders(front: str) -> list[str]:
 
 
 def match_names(toc: list[str], found: list[str]) -> list[tuple[str, str, float]]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """목차 특약과 파싱이 찾은 특약을 유사도로 1:1 짝짓고, 짝이 없는 쪽도 남겨 빠지거나 더 잡힌 특약을 보이게 한다."""
     # 글자 순서가 조금 다른 이름("…특약(갱신형)Ⅱ" ↔ "…특약Ⅱ(갱신형)")도 맞도록 유사도로 1:1 짝을 짓는다
     pairs = sorted(
         ((difflib.SequenceMatcher(None, t, f).ratio(), t, f) for t in toc for f in found),
@@ -72,7 +72,7 @@ def match_names(toc: list[str], found: list[str]) -> list[tuple[str, str, float]
 
 
 def main() -> None:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """실습 범위 약관마다 목차 특약과 파싱된 구획을 대조한 검수 자료를 만들어, 파싱 결과를 눈으로 확인하게 한다."""
     import pymupdf
 
     ap = argparse.ArgumentParser()
@@ -144,7 +144,7 @@ def main() -> None:
         page = c["page"] or 1
 
         def pages_text(lo: int, hi: int, doc=doc) -> str:
-            """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+            """원본 PDF의 lo~hi쪽 글을 범위 밖은 잘라 이어 붙여, 청크 본문이 표시한 쪽 근처에 실제로 있는지 대조하게 한다."""
             return "".join(doc[p].get_text() for p in range(max(lo, 0), min(hi, doc.page_count)))
 
         body = c["text"]

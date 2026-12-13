@@ -30,7 +30,7 @@ class Extracted:
 
     @property
     def text(self) -> str:
-        """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+        """페이지별로 뽑은 텍스트를 하나로 이어, 청킹·품질 검사에 문서 전체 본문으로 넘긴다."""
         return "\n\n".join(self.pages)
 
 
@@ -45,7 +45,7 @@ EXT_FORMATS = {
 
 
 def detect_format(file_name: str, data: bytes) -> str:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """확장자보다 파일 앞부분(매직 넘버)을 먼저 보고 형식을 판별해, 확장자가 틀린 파일도 맞는 파서로 보낸다."""
     # 확장자보다 파일 앞부분(매직 넘버)을 먼저 믿는다. 확장자는 사용자가 바꿀 수 있다.
     if data[:5] == b"%PDF-":
         return "pdf"
@@ -66,7 +66,7 @@ def detect_format(file_name: str, data: bytes) -> str:
 
 
 def extract(file_name: str, data: bytes) -> Extracted:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """파일 형식을 판별해 맞는 추출기로 보내, 어떤 형식이든 같은 Extracted 결과로 받게 한다."""
     fmt = detect_format(file_name, data)
     return {
         "pdf": _extract_pdf,
@@ -82,7 +82,7 @@ def extract(file_name: str, data: bytes) -> Extracted:
 
 
 def _extract_pdf(data: bytes, fmt: str) -> Extracted:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """PDF에서 페이지별 텍스트를 뽑고 스캔 이미지 위주인지 표시해, OCR이 필요한 문서를 가려낸다."""
     import pymupdf
 
     with pymupdf.open(stream=data, filetype="pdf") as doc:
@@ -106,7 +106,7 @@ _SPACE_GAP_RATIO = 0.25
 
 
 def _page_text_with_spacing(page) -> str:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """글자 사이 실제 간격을 보고 띄어쓰기를 되살려, 띄어쓰기가 사라진 PDF 텍스트도 읽을 수 있게 한다."""
     lines = []
     for block in page.get_text("rawdict")["blocks"]:
         for line in block.get("lines", []):
@@ -133,7 +133,7 @@ def _page_text_with_spacing(page) -> str:
 
 
 def render_pdf_pages(data: bytes, max_pages: int, dpi: int = 150) -> list[bytes]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """PDF 앞쪽 페이지를 PNG 이미지로 그려, 글자가 깨진 문서를 비전 OCR에 넘길 수 있게 한다."""
     import pymupdf
 
     images = []
@@ -155,7 +155,7 @@ _HWP_WIDE_CONTROLS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 14, 15, 16, 17, 18, 19,
 
 
 def _extract_hwp(data: bytes, fmt: str) -> Extracted:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """HWP 5.x 파일의 본문 구역을 풀어 텍스트를 뽑고, 암호·배포용 문서는 읽을 수 없다고 알려 준다."""
     import olefile
 
     ole = olefile.OleFileIO(io.BytesIO(data))
@@ -185,7 +185,7 @@ def _extract_hwp(data: bytes, fmt: str) -> Extracted:
 
 
 def _hwp_section_text(raw: bytes) -> str:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """HWP 본문 구역의 레코드를 차례로 읽어 문단 텍스트 레코드만 모아, 구역 하나의 글을 만든다."""
     out: list[str] = []
     pos = 0
     while pos + 4 <= len(raw):
@@ -202,7 +202,7 @@ def _hwp_section_text(raw: bytes) -> str:
 
 
 def _hwp_para_text(body: bytes) -> str:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """HWP 문단 레코드의 UTF-16 글자를 읽으면서 표·그림 같은 제어 문자는 건너뛰어, 순수 텍스트만 남긴다."""
     chars: list[str] = []
     i = 0
     while i + 1 < len(body):
@@ -226,7 +226,7 @@ def _hwp_para_text(body: bytes) -> str:
 
 
 def _extract_hwpx(data: bytes, fmt: str) -> Extracted:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """HWPX(XML) 파일의 구역별 문단 글자를 모으고 표 안 중복 문단을 지워, 본문 텍스트를 뽑는다."""
     pages = []
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         names = sorted(
@@ -246,7 +246,7 @@ def _extract_hwpx(data: bytes, fmt: str) -> Extracted:
 
 
 def _extract_docx(data: bytes, fmt: str) -> Extracted:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """Word 문서의 문단과 표 행을 텍스트로 뽑아, 사내 문서도 같은 흐름으로 적재하게 한다."""
     import docx
 
     document = docx.Document(io.BytesIO(data))
@@ -258,7 +258,7 @@ def _extract_docx(data: bytes, fmt: str) -> Extracted:
 
 
 def _extract_text(data: bytes, fmt: str) -> Extracted:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """텍스트 파일을 UTF-8, 안 되면 CP949로 읽고, 둘 다 안 되면 깨진 글자를 표시해 품질 이슈로 남긴다."""
     for encoding in ("utf-8-sig", "cp949"):
         try:
             return Extracted(file_format=fmt, pages=[data.decode(encoding)])

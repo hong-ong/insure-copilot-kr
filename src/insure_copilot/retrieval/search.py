@@ -39,7 +39,7 @@ class Hit:
 
     @property
     def is_expired(self) -> bool:
-        """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+        """이 검색 결과가 만료된(이전 판) 약관인지 알려, 답변에서 현행 약관과 구분하게 한다."""
         return self.doc_status == "expired"
 
     @property
@@ -49,7 +49,7 @@ class Hit:
 
     @property
     def label(self) -> str:
-        """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+        """문서명·조항·약관 버전을 한 줄로 이어 붙여, 답변의 출처 표시에 쓴다."""
         parts = [self.title, self.heading]
         if self.version_label:
             parts.append(self.version_label)
@@ -59,7 +59,7 @@ class Hit:
 def search(
     client: Client, query: str, k: int | None = None, include_expired: bool = False
 ) -> list[Hit]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """질문을 임베딩해 DB의 match_chunks로 가까운 조항 k개를 찾아, 사용자 권한 안에서 근거 후보를 가져온다."""
     vector = embed_query(query)
     rows = (
         client.rpc(
@@ -270,7 +270,7 @@ def _day_before(iso: str) -> str:
 
 
 def previous_versions(client: Client, hits: list[Hit]) -> list[Hit]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """검색된 현행 조항과 같은 조항의 이전 판 본문을 찾아, "개정 전 가입자는 구 약관 적용" 같은 안내를 답변에 넣게 한다."""
     # 검색된 조항에 '이전 판'이 있으면 같은 조항 키의 구버전 본문을 함께 가져온다.
     # → "2026.04 이전 가입자는 구 약관 적용" 같은 안내를 답변에 넣기 위해.
     active = [h for h in hits if not h.is_expired]

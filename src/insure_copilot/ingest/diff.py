@@ -17,12 +17,12 @@ JSON으로만 답하세요: {"items": [{"key": "...", "summary": "..."}]}
 
 
 def _base_key(key: str) -> str:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """조항 키 끝의 분할 번호(#2 등)를 떼어, 길어서 나뉜 청크를 같은 조항으로 묶게 한다."""
     return re.sub(r"#\d+$", "", key)
 
 
 def _by_key(document_id: str) -> dict[str, dict]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """한 문서의 청크를 조항 키별로 합쳐, 판 사이를 조항 단위로 비교할 수 있게 한다."""
     rows = (
         db.service()
         .table("chunks")
@@ -43,12 +43,12 @@ def _by_key(document_id: str) -> dict[str, dict]:
 
 
 def _norm(text: str) -> str:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """공백을 모두 지워, 띄어쓰기·줄바꿈 차이만 있는 조항을 바뀌지 않은 것으로 본다."""
     return re.sub(r"\s+", "", text)
 
 
 def build_diffs(old_document_id: str, new_document_id: str, version_group_id: str) -> list[dict]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """두 판의 약관을 조항별로 비교해 바뀜·추가·삭제 목록을 만들어, 개정 내용을 신구대조로 보여 준다."""
     old, new = _by_key(old_document_id), _by_key(new_document_id)
     rows: list[dict] = []
     for key in sorted(set(old) | set(new), key=lambda k: (new.get(k) or old.get(k))["seq"]):
@@ -85,7 +85,7 @@ def build_diffs(old_document_id: str, new_document_id: str, version_group_id: st
 
 
 def _summarize(rows: list[dict]) -> dict[str, str]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """바뀐 조항들의 전후 문장을 LLM에 보내 조항별 한 줄 요약을 받고, 실패하면 요약 없이 넘어가 비교 자체는 멈추지 않게 한다."""
     items = [
         {
             "key": r["chunk_key"],

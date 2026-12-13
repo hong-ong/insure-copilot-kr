@@ -30,7 +30,7 @@ class UserContext:
 
     @property
     def client(self) -> Client:
-        """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+        """사용자 토큰으로 Supabase 클라이언트를 만들어, 모든 조회에 그 사용자의 RLS 권한이 적용되게 한다."""
         return db.as_user(self.access_token)
 
 

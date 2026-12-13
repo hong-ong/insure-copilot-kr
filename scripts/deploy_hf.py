@@ -45,7 +45,7 @@ pinned: false
 
 
 def main() -> int:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """.env의 비밀값·변수를 Hugging Face Space에 등록하고 백엔드 코드를 올려, API 서버를 배포한다."""
     name = sys.argv[1] if len(sys.argv) > 1 else "gaon-ax-api"
     env = dotenv_values(ROOT / ".env")
     api = HfApi(token=env["HF_TOKEN"])

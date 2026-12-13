@@ -9,7 +9,7 @@ load_dotenv()
 
 
 def _split(value: str | None) -> list[str]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """쉼표로 구분된 환경변수 값을 목록으로 나눠, 여러 값을 한 줄 설정으로 받을 수 있게 한다."""
     return [v.strip() for v in (value or "").split(",") if v.strip()]
 
 

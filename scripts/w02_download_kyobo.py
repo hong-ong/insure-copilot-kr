@@ -41,7 +41,7 @@ CATEGORY = {
 
 
 def _request(url: str, body: dict | None = None, retries: int = 4) -> bytes:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """교보생명 공시 사이트에 GET·POST 요청을 보내고 일시 오류는 점점 길게 기다리며 다시 시도해, 긴 다운로드가 한 번의 끊김으로 멈추지 않게 한다."""
     headers = {"User-Agent": UA, "Referer": PAGE}
     data = None
     if body is not None:
@@ -64,7 +64,7 @@ def _request(url: str, body: dict | None = None, retries: int = 4) -> bytes:
 
 
 def _api(path: str, body: dict) -> dict:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """공시 사이트 API를 호출해 응답 코드가 SUCCESS인지 확인하고 본문만 돌려준다."""
     res = json.loads(_request(BASE + path, body))
     if res["header"]["code"] != "SUCCESS":
         raise RuntimeError(f"{path}: {res['header']}")
@@ -72,7 +72,7 @@ def _api(path: str, body: dict) -> dict:
 
 
 def fetch_products() -> list[dict]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """공시 사이트의 전체 상품 목록을 100개씩 쪽마다 받아 모은다."""
     products: list[dict] = []
     page = 1
     while True:
@@ -90,7 +90,7 @@ def fetch_products() -> list[dict]:
 
 
 def fetch_periods(product: dict) -> dict:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """상품 하나의 판매기간별 약관·요약서·사업방법서 파일명을 조회해, 기간별 약관을 받을 목록을 만든다."""
     body = _api("/dtc/product-official/find-allProductSearchDetail", {"dgtPdtPdSeqtId": str(product["dgtPdtAtrSeqtId"])})
     periods = []
     for period, files in zip(body["list"], body["list2"]):
@@ -114,7 +114,7 @@ def fetch_periods(product: dict) -> dict:
 
 
 def build_index(out: Path) -> Path:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """전체 상품과 판매기간별 파일 목록을 조회해 manifest.jsonl로 저장해, 다운로드 대상을 미리 확정한다."""
     out.mkdir(parents=True, exist_ok=True)
     products = fetch_products()
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -134,12 +134,12 @@ def build_index(out: Path) -> Path:
 
 
 def _local_name(server_name: str) -> str:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """서버 파일명에서 윈도우에서 쓸 수 없는 문자를 바꿔, 로컬 저장 파일명으로 쓴다."""
     return re.sub(r'[\\/:*?"<>|]', "_", server_name).strip()
 
 
 def download_one(server_name: str, dest: Path) -> dict:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """파일 하나를 받아 PDF인지 확인한 뒤 임시 파일을 거쳐 저장하고, 이미 받은 파일은 건너뛰며 결과를 상태로 돌려준다."""
     if dest.exists() and dest.stat().st_size > 0:
         return {"file": server_name, "status": "skip", "bytes": dest.stat().st_size}
     # 화면 코드의 encodeURI 와 같은 방식으로 한 번만 인코딩한다 (두 번 하면 404).
@@ -159,7 +159,7 @@ def download_one(server_name: str, dest: Path) -> dict:
 
 
 def download_all(out: Path, kinds: list[str], workers: int, limit: int | None) -> None:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """manifest에서 받을 파일을 모아 여러 개를 동시에 내려받고, 진행 상황과 결과를 로그에 남긴다."""
     manifest = out / "manifest.jsonl"
     if not manifest.exists():
         build_index(out)
@@ -189,7 +189,7 @@ def download_all(out: Path, kinds: list[str], workers: int, limit: int | None) -
 
 
 def main() -> None:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """명령줄 인자에 따라 목록 만들기(index) 또는 약관 내려받기(download)를 실행한다."""
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description="교보생명 전체상품 기간별 약관 내려받기")
     ap.add_argument("command", choices=["index", "download"])

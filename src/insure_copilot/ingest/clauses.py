@@ -48,22 +48,22 @@ class Chunk:
     section: str | None = None  # 구획 이름 (주계약 · 특약 이름 · 별표 · 부록)
 
     def to_row(self) -> dict:
-        """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+        """청크를 DB에 넣을 dict 한 행으로 바꾼다."""
         return asdict(self)
 
 
 def _norm_article(no: str) -> str:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """조 번호의 공백을 지워("제 3 조" → "제3조"), 같은 조를 같은 키로 묶게 한다."""
     return re.sub(r"\s+", "", no)
 
 
 def _part_label(name: str) -> str:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """부록 이름이 별표인지 특약인지 구분해, 청크의 구획 종류를 표시한다."""
     return "별표" if name.startswith("별표") else "특약"
 
 
 def split_clauses(text: str, page_starts: list[int]) -> list[Chunk]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """약관 본문에서 주계약·특약·별표 구획을 찾으면 구획별로, 못 찾으면 단일 약관 방식으로 조항 청크를 만든다."""
     sections = find_sections(text)
     if not sections:
         return _split_flat(text, page_starts)
@@ -121,7 +121,7 @@ class Section:
 
 
 def _squash(s: str) -> str:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """모든 공백을 지워, 줄바꿈·띄어쓰기가 달라도 같은 글로 비교하게 한다."""
     return re.sub(r"\s+", "", s)
 
 
@@ -199,7 +199,7 @@ def _longest_chain(marks: list) -> list:
 
 
 def _is_real_start(text: str, m: re.Match) -> bool:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """찾은 "제1조" 자리가 목차가 아니라 실제 본문의 시작인지, 뒤에 "…니다." 문장이 있는지로 가려낸다."""
     # 목차라면 다음 줄이 곧바로 "제2조(…)" 같은 조 제목이거나 쪽번호다.
     # 본문이라면 다음 조 제목이 나오기 전에 "…니다." 로 끝나는 문장이 있다.
     rest = text[m.end() : m.end() + 400]
@@ -213,7 +213,7 @@ def _is_real_start(text: str, m: re.Match) -> bool:
 
 
 def _section_title(text: str, at: int, floor: int) -> tuple[str | None, int]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """제1조 위쪽 줄들을 거슬러 올라가 모아 구획 제목과 그 시작 위치를 찾고, 본문 문장·목차·표 줄을 만나면 멈춘다."""
     # 제1조(목적) 위쪽 줄들(제1관 줄 제외)을 모아 구획 제목으로 쓴다. 문장 끝(…니다.)을 만나면 멈춘다.
     lines, pos, title_at = [], at, at
     while len(lines) < TITLE_LOOKBACK and pos > floor:
@@ -248,7 +248,7 @@ def _section_title(text: str, at: int, floor: int) -> tuple[str | None, int]:
 
 
 def _note_start(text: str, floor: int, pos: int) -> int | None:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """바로 위 몇 줄 안에 "※" 안내문이 시작하면 그 위치를 돌려줘, 여러 줄짜리 안내문을 제목으로 잘못 넣지 않게 한다."""
     # pos 바로 위 3줄 안에 "※"로 시작하는 줄이 (다른 문장 끝 없이) 있으면 그 줄의 시작 위치
     for _ in range(3):
         if pos <= floor:
@@ -265,7 +265,7 @@ def _note_start(text: str, floor: int, pos: int) -> int | None:
 
 
 def find_sections(text: str) -> list[Section]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """한 PDF에 함께 실린 주계약·특약·별표의 경계를 찾아, 같은 "제3조"라도 어느 약관의 조항인지 구분하게 한다."""
     starts = [m for m in SECTION_START_RE.finditer(text) if _is_real_start(text, m)]
     if len(starts) < 2:  # 특약이 붙지 않은 단일 약관·규정 → 기존 방식
         return []
@@ -314,7 +314,7 @@ def find_sections(text: str) -> list[Section]:
 
 
 def _mark_duplicate_copies(text: str, sections: list[Section]) -> list[Section]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """한 PDF에 같은 특약 약관이 글자 하나까지 똑같이 여러 벌 실렸으면 뒤의 벌을 제외로 표시해, 중복 청크를 만들지 않는다."""
     # 같은 특약 약관이 한 PDF에 여러 벌 실린 경우(실손 비급여 특약 3벌, 암진단보험료환급특약 1형·2형):
     # 이름이 "…#2"이고 본문(공백 제외)이 첫 벌과 글자 하나까지 같을 때만 "제외"로 표시해 청크를 만들지 않는다.
     # 한 글자라도 다르면 다른 특약으로 보고 남긴다 (1형·2형의 실제 차이를 잃지 않게).
@@ -335,7 +335,7 @@ def _mark_duplicate_copies(text: str, sections: list[Section]) -> list[Section]:
 
 
 def _main_variant(title: str | None) -> str:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """주계약 제목에서 일반형·집중보장형 같은 형 이름을 뽑아, 주계약이 여러 개인 상품을 구분한다."""
     # "주계약(일반형,집중보장형)" 처럼 주계약이 여러 개인 상품은 괄호 안 이름으로 구분한다
     m = re.search(r"주계약(\([^)]{1,40}\))", title or "")
     if m:
@@ -346,7 +346,7 @@ def _main_variant(title: str | None) -> str:
 
 
 def _clean_name(name: str) -> str:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """특약 이름에 붙은 공백·표 꼬리·두 번 찍힌 제목을 정리하고 보장종목을 대괄호로 묶어, 읽기 쉬운 구획 이름을 만든다."""
     name = _squash(name)
     name = name.rsplit("`", 1)[-1]  # 앞 표의 꼬리("…와동일`")가 붙은 경우
     half = len(name) // 2
@@ -361,7 +361,7 @@ def _clean_name(name: str) -> str:
 
 
 def _is_toc_entry(text: str, at: int) -> bool:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """별표 제목 줄이 점선과 쪽번호로 끝나는 목차 줄인지 확인해, 목차를 별표 시작으로 잘못 자르지 않게 한다."""
     # 별표 제목 줄과 그 아래 두 줄 안에서 점선 + 쪽번호로 끝나면 목차 줄이다
     # ("( 별표 4 ) 적립이율 계산 / (제9조 … 관련)……..… 121"처럼 꼬리가 다음 줄로 넘어가기도 한다)
     nl = at
@@ -374,7 +374,7 @@ def _is_toc_entry(text: str, at: int) -> bool:
 
 
 def _with_appendices(text: str, kind: str, name: str, begin: int, end: int) -> list[Section]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """구획 안의 별표 제목을 찾아 본문과 별표들로 나누고, 본문 참조·목차 줄은 별표 시작에서 뺀다."""
     marks = [
         mk
         for mk in APPENDIX_RE.finditer(text, begin, end)
@@ -399,12 +399,12 @@ def _with_appendices(text: str, kind: str, name: str, begin: int, end: int) -> l
 
 
 def _split_structured(text: str, page_starts: list[int], sections: list[Section]) -> list[Chunk]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """찾은 구획마다 관·조·항 단위로 청크를 만들어, 주계약·특약·별표가 섞인 약관도 조항별로 검색·인용되게 한다."""
     chunks: list[Chunk] = []
     used: dict[str, int] = {}
 
     def add(key, part, chapter, article_no, title, para_no, heading, start, end, piece, sec):
-        """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+        """조각 하나를 청크로 만들어 목록에 넣고, 키가 겹치면 "~N" 표시를 붙여 검수에서 놓친 중복을 셀 수 있게 한다."""
         if not piece.strip():  # 별표가 구획 첫 줄부터 시작하면 앞 몸통이 비어 빈 조각이 생긴다
             return
         used[key] = used.get(key, 0) + 1
@@ -571,7 +571,7 @@ def _split_structured(text: str, page_starts: list[int], sections: list[Section]
 
 
 def _split_table(body: str, repeat_title: bool) -> list[str]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """긴 별표(표)를 줄 단위로 나누고 이어지는 조각에 표 제목을 다시 붙여, 조각만 검색돼도 어떤 표인지 알게 한다."""
     lines = [ln for ln in body.split("\n")]
     title = ""
     if repeat_title:
@@ -691,7 +691,7 @@ def _split_law_appendix(sec: Section, body: str, add) -> bool:
 
 
 def embedding_text(doc_title: str, version_label: str | None, c: Chunk) -> str:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """청크 본문 앞에 문서명·판·구획·관 정보를 붙여, 같은 조 번호라도 상품·판이 다르면 다른 벡터가 되게 한다."""
     # 임베딩할 글 앞에 위치 정보를 붙인다: 같은 "제3조"라도 상품·판·특약이 다르면 다른 벡터가 되게
     head = f"[{doc_title}" + (f" {version_label}" if version_label else "") + "]"
     if c.section and c.section not in c.heading:
@@ -702,7 +702,7 @@ def embedding_text(doc_title: str, version_label: str | None, c: Chunk) -> str:
 
 
 def _split_flat(text: str, page_starts: list[int]) -> list[Chunk]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """특약 구획이 없는 단일 약관·규정을 관·조·항 단위로 자르고, 조가 거의 없으면 제목 단위 분할로 넘긴다."""
     parts = [
         (
             m.start(),
@@ -842,7 +842,7 @@ def _flat_articles(text: str, part_starts: list[int]) -> list[re.Match]:
 
 
 def split_sections(text: str, page_starts: list[int]) -> list[Chunk]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """조항이 없는 문서(영업 가이드·FAQ·회의록)를 마크다운 제목 단위로, 길면 문단 단위로 잘라 청크를 만든다."""
     # 조항이 없는 문서(영업 가이드·FAQ·회의록): 마크다운 제목(#) 단위, 길면 문단 단위로 자른다.
     heading_re = re.compile(r"^(#{1,4})\s+(.+)$", re.M)
     marks = list(heading_re.finditer(text))
@@ -888,7 +888,7 @@ def split_sections(text: str, page_starts: list[int]) -> list[Chunk]:
 
 
 def _split_long(body: str) -> list[str]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """긴 본문을 문단·목록 경계에서 한도 길이 이하로 나눠, 청크 하나가 너무 커지지 않게 한다."""
     if len(body) <= MAX_CHUNK_CHARS:
         return [body]
     pieces, current = [], ""
@@ -903,7 +903,7 @@ def _split_long(body: str) -> list[str]:
 
 
 def _hard_cap(piece: str) -> list[str]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """문단으로 나눠도 한도를 넘는 덩어리를 줄 단위로, 그래도 넘는 줄은 글자 수로 잘라 모든 청크가 한도를 지키게 한다."""
     # 문단 경계로 잘라도 한도를 넘는 덩어리(줄바꿈뿐인 표 등)는 줄 단위로, 그래도 넘는 줄은 글자 수로 자른다
     if len(piece) <= MAX_CHUNK_CHARS:
         return [piece]
@@ -925,7 +925,7 @@ def _hard_cap(piece: str) -> list[str]:
 
 
 def _last_before(items: list[tuple[int, str]], pos: int) -> str | None:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """위치순 목록에서 주어진 위치 바로 앞의 항목 이름을 찾아, 청크가 속한 관·구획을 알아낸다."""
     found = None
     for at, name in items:
         if at <= pos:
@@ -936,7 +936,7 @@ def _last_before(items: list[tuple[int, str]], pos: int) -> str | None:
 
 
 def _page_of(pos: int, page_starts: list[int]) -> int | None:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """글자 위치가 몇 쪽에 있는지 계산해, 출처 표시에 쪽 번호를 넣게 한다."""
     if not page_starts:
         return None
     return max(1, bisect.bisect_right(page_starts, pos))
@@ -945,7 +945,7 @@ def _page_of(pos: int, page_starts: list[int]) -> int | None:
 def _make(
     seq, key, part, chapter, article_no, title, para_no, heading, start, end, text, page_starts
 ) -> Chunk:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """조항 정보와 위치로 Chunk를 만들고 쪽 번호를 채워, 청크 생성 코드를 한 곳으로 모은다."""
     return Chunk(
         chunk_key=key,
         seq=seq,

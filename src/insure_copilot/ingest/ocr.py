@@ -17,7 +17,7 @@ OCR_PROMPT = (
 
 
 def ocr_pages(images: list[bytes]) -> tuple[list[str], LLMResult]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """글자가 깨진 페이지 이미지를 비전 LLM으로 읽어 텍스트로 바꾸고, 페이지별 결과와 총 사용량을 함께 돌려준다."""
     total = LLMResult(text="", model="")
     pages: list[str] = []
     for png in images:

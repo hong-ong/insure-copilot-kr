@@ -27,12 +27,12 @@ SLUGS = {"실손": "silson3", "암보험": "cancer_d2408", "종신": "hanaro_who
 
 
 def slug_of(product: str) -> str:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """상품명에 맞는 짧은 영문 이름을 찾아, 결과 파일 이름에 쓴다."""
     return next(v for k, v in SLUGS.items() if k in product)
 
 
 def parse_one(row: dict, out: Path) -> dict:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """약관 파일 하나를 서비스와 같은 방식으로 추출·품질 판정·마스킹·청킹해 결과 파일로 저장하고, 요약 수치를 돌려준다."""
     data = Path(row["raw_path"]).read_bytes()
     extracted = formats.extract(row["file_name"], data)
     report = quality.hangul_recognition(extracted.text)
@@ -97,7 +97,7 @@ def parse_one(row: dict, out: Path) -> dict:
 
 
 def main() -> None:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """manifest의 실습 범위 약관을 모두 파싱해 결과 파일과 파싱 보고서(parse_report.csv)를 만든다."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--manifest", default=str(ROOT / "data" / "manifest.csv"))
     ap.add_argument("--out", default=r"E:\insure-copilot-data\kyobo\processed")

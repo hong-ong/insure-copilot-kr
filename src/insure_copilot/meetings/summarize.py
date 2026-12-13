@@ -30,12 +30,12 @@ SPEAKER_RE = re.compile(
 
 
 def detect_speakers(raw_text: str) -> list[str]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """회의 원문에서 발화자 이름을 순서대로 중복 없이 뽑아, 참석자 목록을 자동으로 채운다."""
     return list(dict.fromkeys(m.group(1).strip() for m in SPEAKER_RE.finditer(raw_text)))
 
 
 def summarize(raw_text: str, title: str) -> tuple[dict, LLMResult]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """회의 원문을 LLM으로 개요·안건·결정·액션아이템 등으로 요약하고, 빈 항목을 걸러 화면에 바로 쓸 형태로 만든다."""
     data, result = complete_json(
         [
             {"role": "system", "content": SUMMARY_PROMPT},
@@ -59,7 +59,7 @@ def summarize(raw_text: str, title: str) -> tuple[dict, LLMResult]:
 
 
 def to_markdown(meeting: dict) -> str:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """요약된 회의 정보를 정해진 회의록 양식의 마크다운으로 바꿔, 내려받거나 공유할 수 있게 한다."""
     s = meeting.get("summary") or {}
     lines = [
         f"# 회의록 · {meeting['meeting_date']} {meeting['title']}",

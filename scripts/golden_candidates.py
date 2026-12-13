@@ -31,7 +31,7 @@ PRODUCT_MATCH = {
 
 
 def pick_edition(pilot: list[dict], short: str, as_of: str) -> dict | None:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """문항의 상품과 가입 시점에 맞는 약관 판을 파일럿 목록에서 고르고, 그 시점 판이 없으면 다른 판으로 대신하지 않고 None을 돌려준다."""
     match = PRODUCT_MATCH.get(short)
     if match is None:
         return None
@@ -43,7 +43,7 @@ def pick_edition(pilot: list[dict], short: str, as_of: str) -> dict | None:
 
 
 def file_state(con, file: str) -> tuple[str, str | None, int]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """판 파일의 적재 상태와 조각 수를 확인하고, 내용이 같은 중복 판이면 원본 파일의 조각을 보게 한다."""
     # 내용이 같은 판(status=duplicate)은 파싱하지 않고 원본(duplicate_of)에만 조각이 있다 → 원본 조각을 본다
     row = con.execute(
         "select status, duplicate_of from lake.files where file = %s", [file]
@@ -57,7 +57,7 @@ def file_state(con, file: str) -> tuple[str, str | None, int]:
 
 
 def _term_sql(term: str) -> tuple[str, list[str]]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """검색어("A|B" 형태)를 띄어쓰기를 무시하는 SQL 조건으로 바꿔, 표기가 조금 달라도 일치를 찾게 한다."""
     # "도수치료|도수" = 둘 중 하나라도 있으면 일치. 띄어쓰기 차이는 공백을 지운 글에서 비교한다
     alts = [a.replace(" ", "") for a in term.split("|") if a.strip()]
     body = "regexp_replace(coalesce(heading,'') || text, '\\s+', '', 'g')"
@@ -69,12 +69,12 @@ BODY_CAP = 10  # 본문 출현 횟수는 10회까지만 센다 (같은 낱말이
 
 
 def _alts(term: str) -> list[str]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """검색어("A|B")를 공백 없는 소문자 대안 목록으로 나눠, 점수 계산에 쓴다."""
     return [a.replace(" ", "").lower() for a in term.split("|") if a.strip()]
 
 
 def search(con, file: str, terms: list[str], top: int) -> list[tuple]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """판 하나의 조각들에서 모든 검색어가 본문·조 제목에 있는 조각만 골라 점수순으로 top개를 뽑아, 정답 조문 후보를 만든다."""
     # 점수 = min(본문 출현 횟수, BODY_CAP) + 조 제목에 들어간 검색어 수 × HEAD_BONUS
     # heading은 '특약 이름 + 조 번호(제목)'이라 특약 이름에 검색어가 있으면 그 특약 조각 전부가 걸린다
     #   → 가산과 '일치' 판정은 본문과 조 제목으로만 한다. 검색어 하나라도 본문·조 제목에 없으면 후보에서 뺀다.
@@ -111,7 +111,7 @@ def search(con, file: str, terms: list[str], top: int) -> list[tuple]:
 
 
 def term_counts(con, file: str, terms: list[str]) -> str:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """검색어마다 일치하는 조각 수를 세어, 후보가 0개일 때 검색어 문제인지 판 문제인지 가르게 한다."""
     # 후보가 0개일 때 어느 검색어가 못 찾았는지 보여 준다 (검색어 문제인지 판 문제인지 가르려고)
     out = []
     for t in terms:
@@ -122,7 +122,7 @@ def term_counts(con, file: str, terms: list[str]) -> str:
 
 
 def editions_of(row: dict) -> list[tuple[str, str]]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """문항의 상품·가입 시점 칸을 (상품, 시점) 쌍 목록으로 풀어, 두 판 비교 문항도 판마다 검색하게 한다."""
     shorts = row["product"].split(";")
     dates = row["as_of"].split(";") if row["as_of"] else [""] * len(shorts)
     if len(shorts) == 1 and len(dates) > 1:  # 한 상품의 두 판 비교 (G10·G14·G15)
@@ -131,7 +131,7 @@ def editions_of(row: dict) -> list[tuple[str, str]]:
 
 
 def collect(con, pilot: list[dict], rows: list[dict], top: int) -> list[dict]:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """골든셋 문항마다 판을 고르고 후보 조각을 찾아 구조로 모아, md 보고서와 HTML 판정 화면이 같은 후보를 쓰게 한다."""
     # md 보고서와 HTML 판정 화면이 같은 후보를 쓰도록 결과를 구조로 모은다
     result = []
     for r in rows:
@@ -162,7 +162,7 @@ def collect(con, pilot: list[dict], rows: list[dict], top: int) -> list[dict]:
 
 
 def to_markdown(items: list[dict]) -> str:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """수집한 후보를 문항별 마크다운 보고서로 바꿔, 사람이 정답 조문을 확인할 출발점을 만든다."""
     out = ["# 골든셋 v0 정답 조문 후보 (자동 키워드 검색 · 확인 필요)", ""]
     for it in items:
         r = it["row"]
@@ -193,7 +193,7 @@ def to_markdown(items: list[dict]) -> str:
 
 
 def main() -> None:
-    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    """골든셋 CSV와 파일럿 목록을 읽어 정답 조문 후보 보고서를 파일로 저장한다."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--golden", default=str(ROOT / "eval" / "golden" / "golden_v0_draft.csv"))
     ap.add_argument("--out", default=str(ROOT / "eval" / "results" / "golden_candidates_v0.md"))
