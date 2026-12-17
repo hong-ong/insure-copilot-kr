@@ -148,8 +148,10 @@ def main() -> int:
     ]
     text = "\n".join(lines)
     print(text)
-    stamp = f"{datetime.now():%Y%m%d-%H%M}-{args.embedding}" + (
-        "-dedupe" if settings.dedupe_clauses else ""
+    stamp = (
+        f"{datetime.now():%Y%m%d-%H%M}-{args.embedding}"
+        + ("-dedupe" if settings.dedupe_clauses else "")
+        + ("-product" if settings.product_filter else "")
     )
     path = gab.RESULTS / f"retrieval-baseline-{stamp}.md"
     gab.RESULTS.mkdir(parents=True, exist_ok=True)
