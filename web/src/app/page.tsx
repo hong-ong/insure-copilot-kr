@@ -47,6 +47,16 @@ export default function Home() {
           </Link>
         </p>
 
+        <Link
+          href="/about/case-study"
+          className="mt-6 block rounded-2xl border border-line p-4 hover:border-brand"
+        >
+          <p className="text-sm font-bold">케이스 스터디 읽기 →</p>
+          <p className="mt-0.5 text-xs text-muted">
+            문제 정의 → 지표 → 측정 → 개선 → 한계. 파싱·청킹·버전 라우팅 구조와 실패 사례 다섯 가지를 정리했습니다.
+          </p>
+        </Link>
+
         <ul className="mt-10 grid gap-3 sm:grid-cols-3">
           {FEATURES.map((f) => (
             <li key={f.title} className="rounded-2xl border border-line p-4">
