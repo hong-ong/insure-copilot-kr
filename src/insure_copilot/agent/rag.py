@@ -18,6 +18,7 @@ from insure_copilot.retrieval.search import (
     PeriodVersions,
     expand_articles,
     previous_versions,
+    product_title_patterns,
     rrf_merge,
     search,
     versions_for_periods,
@@ -209,13 +210,23 @@ def _llm_queries(question: str) -> tuple[list[str], LLMResult | None]:
     return list(dict.fromkeys([question, *subs[:4]])), result
 
 
-def multi_search(client: Client, queries: list[str], include_expired: bool = False) -> list[Hit]:
+def multi_search(
+    client: Client,
+    queries: list[str],
+    include_expired: bool = False,
+    title_patterns: list[str] | None = None,
+) -> list[Hit]:
     """검색어마다 따로 찾은 결과를 RRF로 합친다 (검색어가 하나면 그대로 한 번 검색)."""
     # 사내 문서가 약관 자리를 차지하지 않도록 참고 자료 개수만큼 더 찾는다
     k = settings.top_k + max(settings.reference_k, 0)
     if len(queries) == 1:
-        return search(client, queries[0], k=k, include_expired=include_expired)
-    lists = [search(client, q, k=k, include_expired=include_expired) for q in queries]
+        return search(
+            client, queries[0], k=k, include_expired=include_expired, title_patterns=title_patterns
+        )
+    lists = [
+        search(client, q, k=k, include_expired=include_expired, title_patterns=title_patterns)
+        for q in queries
+    ]
     # RRF만 쓰면 여러 검색어에 겹쳐 나온 조항(용어 정의 등)이 위로 몰리고, 한 검색어에서만 1등인 조항
     # (예: '자기부담금' 검색의 제6조)이 상한에 잘린다 (실측 2026-12-07). → 검색어마다 공개 원문 상위 2개를
     # 먼저 자리 잡게 하고, 나머지를 RRF 순서로 채운다.
@@ -341,10 +352,14 @@ def answer_rag(client: Client, question: str, history: list[dict], as_of: str | 
     """
     query = search_query(question, history)
     queries, expand_llm = expand_queries(query)
+    # 상품은 원 질문(+대화 맥락)에서 한 번만 정한다. 확장 검색어에는 상품명이 빠질 수 있어서
+    products = product_title_patterns(query) if settings.product_filter else None
     periods: list[Period] = enrollment_periods(question, as_of)
     pvs: list[PeriodVersions] = []
     if periods:
-        found = approved_only(multi_search(client, queries, include_expired=True))
+        found = approved_only(
+            multi_search(client, queries, include_expired=True, title_patterns=products)
+        )
         found_sources, refs = split_sources(found)
         found_sources = expand_articles(
             client, found_sources[: _source_cap(queries)], max_articles=_source_cap(queries)
@@ -361,7 +376,7 @@ def answer_rag(client: Client, question: str, history: list[dict], as_of: str | 
         for pv in pvs:
             sources += [h for h in pv.hits if h not in sources]
     else:
-        found = approved_only(multi_search(client, queries))
+        found = approved_only(multi_search(client, queries, title_patterns=products))
         sources, refs = split_sources(found)
         sources = expand_articles(
             client, sources[: _source_cap(queries)], max_articles=_source_cap(queries)
@@ -813,7 +828,10 @@ def answer_refuse(client: Client, question: str) -> Answer:
     """특정 대상의 지급 판단 요구는 거절하고, 관련 조문(가능하면 지급 요건·면책 체크리스트)만 안내한다."""
     try:
         # 거절 답에 붙이는 관련 조문도 공개 원문만 (사내 문서는 출처로 보여 주지 않는다)
-        hits = split_sources(approved_only(search(client, question, k=8)))[0][:4]
+        products = product_title_patterns(question) if settings.product_filter else None
+        hits = split_sources(approved_only(search(client, question, k=8, title_patterns=products)))[
+            0
+        ][:4]
     except Exception:
         hits = []
     content, citations, llm = REFUSE_TEXT, hits[:3], None

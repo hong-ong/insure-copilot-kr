@@ -114,7 +114,7 @@ class _Rpc:
 
     def execute(self) -> _Result:
         """TODO(재홍): 무엇을 왜 하는가 한 문장"""
-        # 서비스의 match_chunks와 같은 규칙: 벡터가 있는 조각만, 현행 판(+요청 시 이전 판), 코사인 거리 순
+        # 서비스의 match_chunks와 같은 규칙: 벡터가 있는 조각만, 현행 판(+요청 시 이전 판), 상품 제목 패턴(있으면), 코사인 거리 순
         p = self.params
         statuses = ["active", "expired"] if p.get("include_expired") else ["active"]
         cur = self.con.execute(
@@ -126,9 +126,17 @@ class _Rpc:
                join eval_docs d on d.id = c.document_id
                join eval_vectors v on v.text_hash = c.text_hash
                where d.status = any(%s)
+                 and (%s::text[] is null or d.doc_type <> 'terms' or d.title ilike any(%s::text[]))
                order by v.embedding <=> %s::vector
                limit %s""",
-            [str(p["query_embedding"]), statuses, str(p["query_embedding"]), p["match_count"]],
+            [
+                str(p["query_embedding"]),
+                statuses,
+                p.get("title_patterns"),
+                p.get("title_patterns"),
+                str(p["query_embedding"]),
+                p["match_count"],
+            ],
         )
         names = [d.name for d in cur.description]
         return _Result([_jsonable(dict(zip(names, r, strict=True))) for r in cur.fetchall()])

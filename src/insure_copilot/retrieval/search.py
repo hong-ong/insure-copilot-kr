@@ -56,8 +56,31 @@ class Hit:
         return " · ".join(p for p in parts if p)
 
 
+# 실험 ③ 상품 계열 규칙: 질문에 보이는 단어 → 약관 제목 패턴(SQL ILIKE).
+# 계열 단위(실손·암·종신·연금)까지만 거른다. 같은 계열 안의 판·세대(Ⅲ·2107·Ⅴ)는 가입 시점 규칙이 고르므로 여기서 자르지 않는다
+# (예: G16 "2016년 실손 가입자 vs 2107 가입자"는 실손Ⅲ 2016과 Ⅲ_2107 둘 다 필요).
+PRODUCT_LINES: dict[str, tuple[re.Pattern[str], str]] = {
+    # 2107 = 4세대 실손(실손Ⅲ_2107) 상품 코드. 라우터도 날짜가 아닌 상품 코드로 본다(실험 ①)
+    "실손": (re.compile(r"실손|실비|(?<!\d)2107(?!\d)"), "%실손%"),
+    "암": (re.compile(r"암\s*보험|통합암|암보장|암\s*진단"), "%암%"),
+    "종신": (re.compile(r"종신"), "%종신%"),
+    "연금": (re.compile(r"연금"), "%연금%"),
+}
+
+
+def product_title_patterns(question: str) -> list[str] | None:
+    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    # 상품을 모르면 None = 필터 없이 전체 검색(지금과 같은 동작). 여러 계열이 보이면 모두 남긴다(비교 질문)
+    found = [pat for rx, pat in PRODUCT_LINES.values() if rx.search(question)]
+    return found or None
+
+
 def search(
-    client: Client, query: str, k: int | None = None, include_expired: bool = False
+    client: Client,
+    query: str,
+    k: int | None = None,
+    include_expired: bool = False,
+    title_patterns: list[str] | None = None,
 ) -> list[Hit]:
     """질문을 임베딩해 DB의 match_chunks로 가까운 조항 k개를 찾아, 사용자 권한 안에서 근거 후보를 가져온다."""
     vector = embed_query(query)
@@ -71,6 +94,8 @@ def search(
                 "query_embedding": vector,
                 "match_count": fetch,
                 "include_expired": include_expired,
+                # 약관(terms)만 제목으로 거르고 법령·사례·사내 문서는 그대로 둔다. 인자가 없으면 옛 함수와 같은 동작
+                **({"title_patterns": title_patterns} if title_patterns else {}),
             },
         )
         .execute()
