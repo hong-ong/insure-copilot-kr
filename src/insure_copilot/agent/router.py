@@ -46,17 +46,23 @@ JSON으로만 답하세요: {{"route": "...", "reason": "한 문장", "as_of": n
 """
 
 
-# 질문에 시점 표현이 있을 때만 라우터의 as_of를 믿는다.
-# 실측 2026-12-18 골든셋 v0: "4세대 실손(2107)"의 상품 코드 2107을 '2021년 7월 가입'으로 읽어
-# 판 미등록으로 막힌 답이 2문항(G02·G21) → 시점 표현 없는 as_of는 버린다
-_TIME_CUE = re.compile(
-    r"\d{2,4}\s*년|\d{1,2}\s*월|작년|재작년|지난해|올해|금년|개정\s*(?:전|이전|후|이후)|당시|예전|옛날|구\s*약관|\d{4}[.\-/]\d{1,2}"
+# 상품 코드(YYMM, 예: 2107 = 2021년 7월 출시 4세대 실손)를 가입 시점으로 잘못 읽은 as_of만 지운다.
+# 실측 2026-12-18 골든셋 v0: "4세대 실손(2107)"을 '2021년 7월 가입'으로 읽어 판 미등록으로 막힌 답 2문항(G02·G21).
+# 지우는 조건은 좁게 잡는다: ① 질문에 4자리 코드가 있고 ② as_of 연·월이 그 코드와 같고 ③ 코드 말고는 시점 표현이 없을 때.
+# 정당한 as_of를 지우면 현행 판으로 그럴듯하게 틀리게 되므로(과잉 거절보다 나쁨), 애매하면 남긴다.
+_PRODUCT_CODE = re.compile(r"(?<![\d.])(\d{2})(0[1-9]|1[0-2])(?![\d.]|\s*[년월])")
+_OTHER_TIME_CUE = re.compile(
+    r"\d+\s*(?:년|월|개월|일|주)|\d{2,4}\s*[.\-/]\s*\d{1,2}"
+    r"|작년|재작년|지난\s*(?:해|달|주)|이번\s*달|올해|금년|개정|당시|예전|옛날|구\s*약관|전에|이전|최근"
 )
 
 
-def has_time_cue(question: str) -> bool:
+def is_product_code_misread(question: str, as_of: str) -> bool:
     """TODO(재홍): 무엇을 왜 하는가 한 문장"""
-    return bool(_TIME_CUE.search(question))
+    codes = {f"20{yy}-{mm}" for yy, mm in _PRODUCT_CODE.findall(question)}
+    if not codes or as_of[:7] not in codes:
+        return False
+    return not _OTHER_TIME_CUE.search(_PRODUCT_CODE.sub(" ", question))
 
 
 @dataclass
@@ -118,7 +124,7 @@ def route_question(question: str, history: list[dict]) -> RouteDecision:
     as_of = data.get("as_of")
     if as_of and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(as_of)):
         as_of = None
-    if as_of and not has_time_cue(question):  # 상품 코드(2107 등)를 날짜로 읽은 경우
+    if as_of and is_product_code_misread(question, as_of):  # 상품 코드(2107 등)를 날짜로 읽은 경우
         as_of = None
     kind = {"refuse": "payout_judgment", "out_of_scope": "out_of_scope"}.get(route)
     return RouteDecision(
