@@ -1,0 +1,146 @@
+"""골든셋 v0 검색 쪽 베이스라인: 17문항(D-004)의 Recall@5·MRR과 다른 상품 조각 섞임을 잰다.
+
+LLM을 부르지 않는다. 질문 벡터 1개 + lake 벡터 검색만 한다 (--embedding bge-m3면 집 PC ollama, 비용 0).
+검색은 서비스의 search()를 그대로 쓴다 (질문 하나로 1회 검색, 검색어 확장·조 확장 전 순위).
+  - 질문에 가입 시점이 있으면(periods.enrollment_periods) 서비스처럼 이전 판까지 검색한다.
+
+실행 (집 PC, 로컬 lake Postgres):
+  uv run --group lake python scripts/golden_retrieval_baseline.py --embedding bge-m3
+결과: eval/results/retrieval-baseline-YYYYMMDD-HHMM-<임베딩>.md
+
+채점 규칙 (D-004)
+- 정답 근거 = evidence_ids의 조각 키. 질문의 상품(product 칸)에 속한 조각만 정답으로 센다
+  (다른 상품의 같은 조 번호 '주계약|제19조'가 정답으로 잘못 세지지 않게). 판(시행일)까지는 가리지 않는다.
+- 요약표(앞부분#N)는 "같은 내용 본문 조문 중 하나"도 정답으로 인정하기로 했지만, 짝(evidence_equiv)이
+  아직 재홍 확인 전이다 → 요약표가 든 문항은 요약표 키만으로 채점하고 '잠정'으로 표시한다.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import sys
+from datetime import datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import golden_answer_baseline as gab  # noqa: E402  (lake 흉내 클라이언트·bge-m3 질문 벡터 재사용)
+from golden_candidates import PRODUCT_MATCH  # noqa: E402
+
+SCORED = [f"G{i:02d}" for i in [*range(1, 12), *range(16, 22)]]  # D-004: Recall·MRR 17문항
+K = 5
+DEPTH = 20  # 역순위는 20등까지 본다 (5등에서 자르지 않음)
+
+
+def gold_groups(row: dict) -> list[set[str]]:
+    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    # 근거 키 하나 = 묶음 하나. 요약표 짝(evidence_equiv)이 확인되면 같은 묶음에 본문 키를 더한다
+    keys = [k.strip() for k in gab.clean(row["evidence_ids"]).split(";") if k.strip()]
+    equiv = row.get("evidence_equiv") or ""
+    pairs: dict[str, set[str]] = {}
+    for pair in equiv.split(";"):
+        if "=" in pair:
+            a, b = (x.strip() for x in pair.split("=", 1))
+            pairs.setdefault(a, set()).add(b)
+    return [{k, *pairs.get(k, set())} for k in keys]
+
+
+def product_matcher(row: dict):
+    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    shorts = [s for s in row["product"].split(";") if s]
+    funcs = [PRODUCT_MATCH[s] for s in shorts if s in PRODUCT_MATCH]
+    return lambda title: any(f(title) for f in funcs)
+
+
+def run(client, row: dict) -> dict:
+    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    from insure_copilot.agent.periods import enrollment_periods
+    from insure_copilot.evaluation.retrieval_metrics import recall_at_k, reciprocal_rank
+    from insure_copilot.ingest.masking import mask
+    from insure_copilot.retrieval.search import search
+
+    q = mask(row["question"]).text
+    as_of = row["as_of"].split(";")[0] or None
+    include_expired = bool(enrollment_periods(q, None)) or bool(
+        as_of and len(row["as_of"].split(";")) > 1
+    )
+    hits = search(client, q, k=DEPTH, include_expired=include_expired)
+    same = product_matcher(row)
+    # 다른 상품 조각은 정답 키와 이름이 같아도 정답이 아니다 → 키에 상품 표시를 붙여 구분
+    retrieved = [h.chunk_key if same(h.title) else f"[다른 상품]{h.chunk_key}" for h in hits]
+    groups = gold_groups(row)
+    top5_other = sum(1 for h in hits[:K] if not same(h.title))
+    return {
+        "id": row["id"],
+        "question": row["question"],
+        "recall": recall_at_k(retrieved, groups, k=K),
+        "rr": reciprocal_rank(retrieved, groups),
+        "provisional": any(k.startswith("앞부분#") for g in groups for k in g)
+        and not row.get("evidence_equiv"),
+        "other_top5": top5_other,
+        "include_expired": include_expired,
+        "top5": [f"{h.title[:12]}·{h.version_label or ''}·{h.chunk_key[-30:]}" for h in hits[:K]],
+        "gold": sorted({k for g in groups for k in g}),
+    }
+
+
+def main() -> int:
+    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    from insure_copilot.evaluation.retrieval_metrics import mean_reciprocal_rank
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--embedding", choices=["gemini", "bge-m3"], default="gemini")
+    args = parser.parse_args()
+    import psycopg
+
+    con = psycopg.connect(gab.DSN, autocommit=True)
+    gab.build_views(con, args.embedding)
+    if args.embedding == "bge-m3":
+        from insure_copilot.retrieval import search as search_mod
+
+        search_mod.embed_query = gab.bge_m3_query
+    rows = {r["id"]: r for r in csv.DictReader(gab.GOLDEN.open(encoding="utf-8"))}
+    client = gab.LakeClient(con)
+    out = [run(client, rows[i]) for i in SCORED if rows.get(i, {}).get("evidence_ids")]
+    skipped = [i for i in SCORED if not rows.get(i, {}).get("evidence_ids")]
+    recall = sum(r["recall"] for r in out) / len(out)
+    mrr = mean_reciprocal_rank([r["rr"] for r in out])
+    firm = [r for r in out if not r["provisional"]]
+    mixed = sum(1 for r in out if r["other_top5"])
+    lines = [
+        f"> {gab.CONFIG_NOTE[args.embedding]}. 검색 1회(질문 그대로, 검색어 확장·조 확장 전), LLM 호출 0",
+        "",
+        "| 지표 | 값 | 비고 |",
+        "| --- | --- | --- |",
+        f"| Recall@5 | {recall:.3f} | {len(out)}문항 평균 |",
+        f"| MRR (20등까지) | {mrr:.3f} | |",
+        f"| Recall@5 (확정 문항만) | {sum(r['recall'] for r in firm) / len(firm):.3f} | 요약표 짝 확인 전 '잠정' {len(out) - len(firm)}문항 제외, {len(firm)}문항 |"
+        if firm
+        else "| Recall@5 (확정 문항만) | - | |",
+        f"| 상위 5개에 다른 상품 조각이 섞인 문항 | {mixed}/{len(out)} | 서비스 검색(match_chunks)에 상품 필터가 없어서 생김. 운영 데모는 실손 한 상품뿐이라 드러나지 않음 |",
+        "",
+        f"채점 제외: {', '.join(skipped) or '없음'} (근거 칸 빔)",
+        "",
+        "| id | Recall@5 | 역순위 | 잠정 | 다른 상품(상위5) | 상위 5개 | 정답 키 |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    lines += [
+        f"| {r['id']} | {r['recall']:.2f} | {r['rr']:.3f} | {'잠정' if r['provisional'] else ''} | {r['other_top5']} | {' / '.join(r['top5'])} | {' ; '.join(k[-30:] for k in r['gold'])} |"
+        for r in out
+    ]
+    text = "\n".join(lines)
+    print(text)
+    stamp = f"{datetime.now():%Y%m%d-%H%M}-{args.embedding}"
+    path = gab.RESULTS / f"retrieval-baseline-{stamp}.md"
+    gab.RESULTS.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        f"# 골든셋 v0 검색 베이스라인 {datetime.now():%Y-%m-%d %H:%M}\n\n{text}\n", encoding="utf-8"
+    )
+    print(f"\n저장: {path.relative_to(ROOT)}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
