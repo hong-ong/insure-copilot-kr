@@ -16,4 +16,4 @@
 | experiment-design.md / experiment-report.md | 5 | 6. 실험과 결정 | — |
 | metric-definitions.md / erd.md | 6 | 7. 정보계와 GenBI | — |
 | agent-flow.md / permission-matrix.md / risk-register.md / ops-plan.md / regulatory-checklist.md | 7 | 8. 운영과 거버넌스 | — |
-| case-study.md / one-pager.md | 8 | 1, 9 | — |
+| [../case-study.md](../case-study.md) | 8 | 전체 | 초안 (골든셋 기준값 칸은 측정 후 채움) |

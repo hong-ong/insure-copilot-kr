@@ -30,6 +30,9 @@ export function Footer() {
           <a className="hover:text-text" href="https://github.com/hong-ong/insure-copilot-kr" target="_blank" rel="noreferrer">
             GitHub
           </a>
+          <Link className="font-semibold text-text hover:text-brand" href="/about/case-study">
+            케이스 스터디
+          </Link>
           <a className="hover:text-text" href="https://github.com/hong-ong/insure-copilot-kr#readme" target="_blank" rel="noreferrer">
             진행 현황·주요 수치
           </a>
