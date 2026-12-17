@@ -61,12 +61,15 @@ def search(
 ) -> list[Hit]:
     """질문을 임베딩해 DB의 match_chunks로 가까운 조항 k개를 찾아, 사용자 권한 안에서 근거 후보를 가져온다."""
     vector = embed_query(query)
+    want = k or settings.top_k
+    # 중복 제거를 켜면 넉넉히 받아 온 뒤 같은 조항(상품·조항 키)의 다른 판을 빼고 want개로 자른다
+    fetch = want * DEDUPE_OVERFETCH if settings.dedupe_clauses else want
     rows = (
         client.rpc(
             "match_chunks",
             {
                 "query_embedding": vector,
-                "match_count": k or settings.top_k,
+                "match_count": fetch,
                 "include_expired": include_expired,
             },
         )
@@ -74,7 +77,28 @@ def search(
         .data
         or []
     )
-    return [Hit(**{k_: r.get(k_) for k_ in Hit.__dataclass_fields__}) for r in rows]
+    hits = [Hit(**{k_: r.get(k_) for k_ in Hit.__dataclass_fields__}) for r in rows]
+    if settings.dedupe_clauses:
+        hits = dedupe_clauses(hits)[:want]
+    return hits
+
+
+DEDUPE_OVERFETCH = 4
+
+
+def dedupe_clauses(hits: list[Hit]) -> list[Hit]:
+    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    # 실측 2026-12-18 골든셋 v0: 판이 6개인 실손Ⅲ_2107에서 같은 조문 하나가 판마다 나와 상위 5개를 다 채움(G10·G16·G20).
+    # 순위가 가장 높은 판 하나만 남긴다. 가입 시점에 맞는 판은 뒤 단계(versions_for_periods·previous_versions)가 조항 키로 다시 가져온다.
+    seen: set[tuple[str, str]] = set()
+    out = []
+    for h in hits:
+        key = (str(h.version_group_id), h.chunk_key)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(h)
+    return out
 
 
 def rrf_merge(result_lists: list[list[Hit]]) -> list[Hit]:

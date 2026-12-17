@@ -29,6 +29,8 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import golden_answer_baseline as gab  # noqa: E402  (lake 흉내 클라이언트·bge-m3 질문 벡터 재사용)
 from golden_candidates import PRODUCT_MATCH  # noqa: E402
 
+from insure_copilot.config import settings  # noqa: E402
+
 SCORED = [f"G{i:02d}" for i in [*range(1, 12), *range(16, 22)]]  # D-004: Recall·MRR 17문항
 K = 5
 DEPTH = 20  # 역순위는 20등까지 본다 (5등에서 자르지 않음)
@@ -110,7 +112,8 @@ def main() -> int:
     firm = [r for r in out if not r["provisional"]]
     mixed = sum(1 for r in out if r["other_top5"])
     lines = [
-        f"> {gab.CONFIG_NOTE[args.embedding]}. 검색 1회(질문 그대로, 검색어 확장·조 확장 전), LLM 호출 0",
+        f"> {gab.CONFIG_NOTE[args.embedding]}. 검색 1회(질문 그대로, 검색어 확장·조 확장 전), LLM 호출 0"
+        + (". 같은 조항 중복 제거 켬(DEDUPE_CLAUSES=1)" if settings.dedupe_clauses else ""),
         "",
         "| 지표 | 값 | 비고 |",
         "| --- | --- | --- |",
@@ -132,7 +135,9 @@ def main() -> int:
     ]
     text = "\n".join(lines)
     print(text)
-    stamp = f"{datetime.now():%Y%m%d-%H%M}-{args.embedding}"
+    stamp = f"{datetime.now():%Y%m%d-%H%M}-{args.embedding}" + (
+        "-dedupe" if settings.dedupe_clauses else ""
+    )
     path = gab.RESULTS / f"retrieval-baseline-{stamp}.md"
     gab.RESULTS.mkdir(parents=True, exist_ok=True)
     path.write_text(

@@ -42,6 +42,8 @@ class Settings:
     ocr_max_pages: int = int(os.getenv("OCR_MAX_PAGES", "30"))
     demo_daily_limit: int = int(os.getenv("DEMO_DAILY_LIMIT", "10"))
     top_k: int = int(os.getenv("TOP_K", "6"))
+    # 실험 ②(2026-12-18): 같은 상품·같은 조항이 판마다 상위 k를 중복으로 채우지 않게 (기본 꺼짐, 골든셋 비교 후 결정)
+    dedupe_clauses: bool = os.getenv("DEDUPE_CLAUSES", "0") == "1"
     # 답변 검증 2층(LLM 주장 판정). off면 1층(숫자·인용 규칙)만 돈다. 질문당 LLM 호출 1회 추가
     claim_judge: bool = os.getenv("CLAIM_JUDGE", "on").lower() in ("1", "on", "true")
     # 지급 판단 거절 시 지급 요건·면책 사유 체크리스트를 조항 출처와 함께 붙일지 (거절 경로 LLM 호출 1회 추가)
