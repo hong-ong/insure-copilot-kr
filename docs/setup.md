@@ -25,6 +25,14 @@
 2. **스키마 적용** — 둘 중 하나
    - 쉬운 방법: Dashboard → SQL Editor → `supabase/migrations/20261019000000_init.sql` 내용을 붙여 넣고 Run
    - CLI: `C:\Users\jaeho\supabase-cli\supabase.exe db push --db-url "postgresql://postgres.<ref>:<URL인코딩 비번>@aws-1-ap-northeast-2.pooler.supabase.com:5432/postgres"`
+   - 마이그레이션 목록 (`supabase/migrations/`). `db push`는 아래 전부를 적용하므로, 운영 미적용 항목이 있으면 SQL Editor로 하나씩 적용한다
+
+     | 파일 | 내용 | 운영 |
+     | --- | --- | --- |
+     | 20261019000000_init.sql | 기본 스키마·RLS·match_chunks | 적용 |
+     | 20261117000000_chunks_section.sql | 조각 section 칸 | 적용 |
+     | 20261207000000_legal_approval_gate.sql | 법무 승인 대기 상태(pending_legal) | 적용 (2026-12-07) |
+     | 20261218000000_match_chunks_product_filter.sql | match_chunks 상품 필터 인자(title_patterns) | **운영 미적용** — `PRODUCT_FILTER=1`로 켤 때 적용 (실험 ③, 기본 꺼짐) |
 3. **Authentication → Sign In / Providers**
    - Email: 켜기 (포트폴리오라면 "Confirm email"을 꺼서 바로 가입되게 해도 된다)
    - **Anonymous Sign-Ins: 켜기** ← 데모 체험 버튼이 이걸 쓴다 (익명 로그인 = 가입 없이 임시 계정 발급)

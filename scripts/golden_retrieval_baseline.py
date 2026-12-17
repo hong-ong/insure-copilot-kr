@@ -57,6 +57,51 @@ def product_matcher(row: dict):
     return lambda title: any(f(title) for f in funcs)
 
 
+KEYWORD = None  # --hybrid일 때 BM25 색인 (lake 파일럿 조각 전체, 한 번만 만든다)
+HIT_COLS = """c.id, c.document_id, c.chunk_key, c.heading, c.part, c.page, c.text,
+              d.title, d.doc_type, d.version_label, d.version_group_id,
+              d.effective_from, d.effective_to, d.status as doc_status"""
+
+
+def build_keyword_index(con):
+    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    from insure_copilot.retrieval.keyword import Bm25Index
+
+    rows = con.execute(
+        "select id, coalesce(heading, '') || ' ' || text from eval_chunks"
+    ).fetchall()
+    return Bm25Index.build(rows)
+
+
+def hybrid(client, q: str, vector_hits: list, include_expired: bool) -> list:
+    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    # 실험 ④: 벡터 상위 DEPTH개 + 키워드(BM25) 상위 DEPTH개를 RRF로 합쳐 DEPTH개로 자른다 (서비스 multi_search와 같은 합치기)
+    from insure_copilot.retrieval.search import Hit, rrf_merge
+
+    statuses = ["active", "expired"] if include_expired else ["active"]
+    allowed = {
+        r[0]
+        for r in client.con.execute(
+            "select c.id from eval_chunks c join eval_docs d on d.id = c.document_id"
+            " where d.status = any(%s)",
+            [statuses],
+        ).fetchall()
+    }
+    top = KEYWORD.search(q, k=DEPTH, allowed=allowed)
+    if not top:
+        return vector_hits
+    cur = client.con.execute(
+        f"select {HIT_COLS} from eval_chunks c join eval_docs d on d.id = c.document_id"
+        " where c.id = any(%s)",
+        [[i for i, _ in top]],
+    )
+    names = [d.name for d in cur.description]
+    by_id = {r[0]: gab._jsonable(dict(zip(names, r, strict=True))) for r in cur.fetchall()}
+    score = dict(top)
+    kw_hits = [Hit(**{**by_id[i], "similarity": score[i]}) for i, _ in top if i in by_id]
+    return rrf_merge([vector_hits, kw_hits])[:DEPTH]
+
+
 def run(client, row: dict) -> dict:
     """TODO(재홍): 무엇을 왜 하는가 한 문장"""
     from insure_copilot.agent.periods import enrollment_periods
@@ -71,6 +116,8 @@ def run(client, row: dict) -> dict:
     )
     products = product_title_patterns(q) if settings.product_filter else None
     hits = search(client, q, k=DEPTH, include_expired=include_expired, title_patterns=products)
+    if KEYWORD is not None:
+        hits = hybrid(client, q, hits, include_expired)
     same = product_matcher(row)
     # 다른 상품 조각은 정답 키와 이름이 같아도 정답이 아니다 → 키에 상품 표시를 붙여 구분
     retrieved = [h.chunk_key if same(h.title) else f"[다른 상품]{h.chunk_key}" for h in hits]
@@ -97,6 +144,9 @@ def main() -> int:
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--embedding", choices=["gemini", "bge-m3"], default="gemini")
+    parser.add_argument(
+        "--hybrid", action="store_true", help="실험 ④: 벡터 + 키워드(BM25) 결과를 RRF로 합침"
+    )
     args = parser.parse_args()
     import psycopg
 
@@ -108,6 +158,9 @@ def main() -> int:
         search_mod.embed_query = gab.bge_m3_query
     rows = {r["id"]: r for r in csv.DictReader(gab.GOLDEN.open(encoding="utf-8"))}
     client = gab.LakeClient(con)
+    global KEYWORD
+    if args.hybrid:
+        KEYWORD = build_keyword_index(con)
     out = [run(client, rows[i]) for i in SCORED if rows.get(i, {}).get("evidence_ids")]
     skipped = [i for i in SCORED if not rows.get(i, {}).get("evidence_ids")]
     recall = sum(r["recall"] for r in out) / len(out)
@@ -117,7 +170,8 @@ def main() -> int:
     lines = [
         f"> {gab.CONFIG_NOTE[args.embedding]}. 검색 1회(질문 그대로, 검색어 확장·조 확장 전), LLM 호출 0"
         + (". 같은 조항 중복 제거 켬(DEDUPE_CLAUSES=1)" if settings.dedupe_clauses else "")
-        + (". 상품 계열 필터 켬(PRODUCT_FILTER=1)" if settings.product_filter else ""),
+        + (". 상품 계열 필터 켬(PRODUCT_FILTER=1)" if settings.product_filter else "")
+        + (". 하이브리드 켬(벡터 + 바이그램 BM25, RRF)" if args.hybrid else ""),
         "",
         "| 지표 | 값 | 비고 |",
         "| --- | --- | --- |",
@@ -152,6 +206,7 @@ def main() -> int:
         f"{datetime.now():%Y%m%d-%H%M}-{args.embedding}"
         + ("-dedupe" if settings.dedupe_clauses else "")
         + ("-product" if settings.product_filter else "")
+        + ("-hybrid" if args.hybrid else "")
     )
     path = gab.RESULTS / f"retrieval-baseline-{stamp}.md"
     gab.RESULTS.mkdir(parents=True, exist_ok=True)
