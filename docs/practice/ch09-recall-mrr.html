@@ -55,6 +55,12 @@
   .progress > div { height:100%; background:var(--green); width:0; transition:width .2s; }
   .q { font-weight:600; }
   .muted { color:var(--sub); font-size:14px; }
+  .task { background:#f3f6fb; border:1px solid #cfd9ec; border-radius:8px; padding:10px 14px; margin:0 0 12px; font-size:15px; }
+  .task div { margin:2px 0; }
+  .prob { border-top:1px dashed var(--line); margin-top:14px; }
+  .ans { margin:8px 0; font-size:15px; }
+  .ans input { font:inherit; padding:2px 6px; border:1px solid #c9cfdb; border-radius:6px; margin-right:8px; }
+  .res.good { color:var(--green); font-weight:600; } .res.bad { color:var(--red); font-weight:600; }
 </style>
 </head>
 <body>
@@ -74,7 +80,7 @@
   <p>읽기 → 손으로 풀기 → 코드 쓰기 → <b>남에게 설명하기</b> 순서예요. 마지막 단계가 진짜 목표예요. 면접에서 "Recall@5가 뭐고 왜 썼어요?"에 막힘없이 답하는 게 이 챕터의 완성이에요.</p>
   <div class="check" id="todo">
     <label><input type="checkbox" data-k="t1"> 1~3절을 읽고 한 줄 정의를 내 말로 말해 봤다</label>
-    <label><input type="checkbox" data-k="t2"> 4절 손으로 풀기 4문제를 답 보기 전에 풀었다</label>
+    <label><input type="checkbox" data-k="t2"> 4절 계산 문제 5개를 풀고 [확인]으로 맞혔다</label>
     <label><input type="checkbox" data-k="t3"> 5~7절을 보고 함수 3개를 직접 썼다</label>
     <label><input type="checkbox" data-k="t4"> 8절대로 대화창에 붙여 넣어 시험 16개를 돌렸다</label>
     <label><input type="checkbox" data-k="t5"> 9절 1분 설명 대본을 채우고 소리 내어 읽어 봤다</label>
@@ -125,105 +131,187 @@
 </section>
 
 <section id="s4">
-  <h2><span class="no">4</span>손으로 풀기 (답 보기 전에 먼저 풀어요)</h2>
-  <p class="muted">초록 칸이 정답 근거예요. k=5라서 6등 이후는 흐리게 표시했어요.</p>
+  <h2><span class="no">4</span>직접 계산해 보기 (종이와 펜)</h2>
+  <div class="task">
+    <div><b>이번 절에서 할 일</b> · 종이(또는 머릿속)로 <b>숫자를 계산</b>해요. 코드는 아직 안 써요.</div>
+    <div><b>걸리는 시간</b> · 10분</div>
+    <div><b>하는 방법</b> · 문제를 읽고 계산한 숫자를 칸에 적은 뒤 <b>[확인]</b>을 눌러요. 틀리면 풀이가 펼쳐져요.</div>
+    <div><b>왜 하나</b> · 함수는 "내가 손으로 하는 계산 순서"를 컴퓨터에게 시키는 거예요. 손으로 먼저 해 봐야 무엇을 시킬지 알 수 있어요.</div>
+  </div>
 
-  <h3>문제 1. 기본</h3>
-  <p>정답 묶음: <code>{제3조}</code> 하나. 검색 결과:</p>
-  <div class="rank"><span>1 제1조</span><span>2 제2조</span><span class="hit">3 제3조</span><span>4 제9조</span><span>5 제10조</span></div>
-  <details><summary>답 보기</summary>Recall@5 = 찾은 묶음 1 ÷ 전체 묶음 1 = <b>1.0</b> · 역순위 = 1/3 ≈ <b>0.333</b></details>
+  <h3>상황</h3>
+  <p>설계사가 "실손 Ⅴ에서 도수치료 몇 번까지 돼?"라고 물었어요. 우리 서비스의 검색이 약관 조각 5개를 골라 왔어요. 재홍이 골든셋에서 "이 질문의 정답 근거는 <b>제3조</b>"라고 정해 뒀어요.</p>
+  <p>이제 채점자가 되어, 검색이 일을 잘했는지 점수를 매겨 볼 거예요. 점수는 두 개예요.</p>
+  <ul>
+    <li><b>Recall@5</b> — 정답 근거를 5개 안에서 찾았나? 찾았으면 1, 못 찾았으면 0.</li>
+    <li><b>역순위</b> — 정답 근거가 몇 등에 처음 나왔나? 1등이면 1, 2등이면 1/2, 3등이면 1/3. 아예 없으면 0.</li>
+  </ul>
+  <p class="muted">아래 상자는 검색 결과예요. 왼쪽이 1등이에요. 초록색이 정답 근거예요.</p>
 
-  <h3>문제 2. 5등 밖</h3>
-  <p>정답 묶음: <code>{제19조}</code>. 검색 결과:</p>
-  <div class="rank"><span>1 제1조</span><span>2 제2조</span><span>3 제4조</span><span>4 제5조</span><span>5 제6조</span><span class="hit cut">6 제19조</span></div>
-  <details><summary>답 보기</summary>Recall@5 = <b>0.0</b> (상위 5개 안에 없음) · 역순위 = 1/6 ≈ <b>0.167</b> (역순위는 5등에서 자르지 않아요. 몇 등이든 처음 나온 곳을 봐요.)
-    <div class="note">이 차이가 시험 <code>test_rr_not_cut_at_5</code>예요. 같은 문항인데 Recall은 0, 역순위는 0이 아니에요.</div></details>
+  <div class="prob" data-p="1">
+    <h3>문제 1. 기본</h3>
+    <p>정답 근거: <b>제3조</b></p>
+    <div class="rank"><span>1등 제1조</span><span>2등 제2조</span><span class="hit">3등 제3조</span><span>4등 제9조</span><span>5등 제10조</span></div>
+    <div class="ans">Recall@5 <input data-a="1" size="5"> 역순위 <input data-a="0.333" size="5"> <button onclick="check(this)">확인</button> <span class="res"></span></div>
+    <details><summary>풀이 보기</summary>
+      <ol><li>5개 안에 제3조가 있나요? 3등에 있어요 → 찾았으니 Recall@5 = <b>1</b></li>
+      <li>정답이 처음 나온 등수는 3등 → 역순위 = 1 ÷ 3 = <b>0.333</b></li></ol>
+      <p>말로 하면: "정답을 찾긴 했지만, 3등이라 만점은 아니다."</p></details>
+  </div>
 
-  <h3>문제 3. 정답이 두 묶음</h3>
-  <p>정답 묶음: <code>{제3조}</code>, <code>{제19조}</code> (두 조항이 다 필요한 질문). 검색 결과:</p>
-  <div class="rank"><span class="hit">1 제3조</span><span>2 제4조</span><span>3 제5조</span><span>4 제6조</span><span>5 제7조</span></div>
-  <details><summary>답 보기</summary>Recall@5 = 1 ÷ 2 = <b>0.5</b> · 역순위 = 1/1 = <b>1.0</b> (어느 묶음이든 처음 맞은 곳이 1등)</details>
+  <div class="prob" data-p="2">
+    <h3>문제 2. 정답이 6등에 있을 때</h3>
+    <p>정답 근거: <b>제19조</b>. 이번엔 검색이 6개를 돌려줬어요. 하지만 서비스는 <b>위의 5개만</b> 답변 AI에게 넘겨요.</p>
+    <div class="rank"><span>1등 제1조</span><span>2등 제2조</span><span>3등 제4조</span><span>4등 제5조</span><span>5등 제6조</span><span class="hit cut">6등 제19조</span></div>
+    <div class="ans">Recall@5 <input data-a="0" size="5"> 역순위 <input data-a="0.167" size="5"> <button onclick="check(this)">확인</button> <span class="res"></span></div>
+    <details><summary>풀이 보기</summary>
+      <ol><li>위에서 5개만 봐요. 제19조는 6등이라 그 안에 없어요 → Recall@5 = <b>0</b></li>
+      <li>역순위는 5등에서 자르지 않아요. "몇 등에 처음 나왔나"만 봐요. 6등 → 1 ÷ 6 = <b>0.167</b></li></ol>
+      <p>말로 하면: "검색이 정답을 갖고는 있었는데 6등이라, 답변 AI는 보지 못했다." 이 문제가 두 지표가 왜 다른지 보여 줘요.</p></details>
+  </div>
 
-  <h3>문제 4. 요약표 짝 묶음</h3>
-  <p>정답 묶음: <code>{앞부분#7, 비급여특약 제3조}</code> 하나 (둘 중 하나만 찾아도 됨). 검색 결과:</p>
-  <div class="rank"><span>1 제1조</span><span class="hit">2 비급여특약 제3조</span><span class="hit">3 앞부분#7</span><span>4 제9조</span><span>5 제10조</span></div>
-  <details><summary>답 보기</summary>Recall@5 = 1 ÷ 1 = <b>1.0</b> (같은 묶음에서 둘 다 나와도 <b>한 번만</b> 세요. 2 ÷ 1 = 2.0이 되면 안 돼요) · 역순위 = 1/2 = <b>0.5</b></details>
+  <div class="prob" data-p="3">
+    <h3>문제 3. 정답 근거가 두 개 필요한 질문</h3>
+    <p>"25년 가입자와 26년 가입자의 도수치료 자기부담금 차이"처럼 <b>두 조항을 다 봐야</b> 답할 수 있는 질문이에요. 정답 근거: <b>제3조</b>와 <b>제19조</b>.</p>
+    <div class="rank"><span class="hit">1등 제3조</span><span>2등 제4조</span><span>3등 제5조</span><span>4등 제6조</span><span>5등 제7조</span></div>
+    <div class="ans">Recall@5 <input data-a="0.5" size="5"> 역순위 <input data-a="1" size="5"> <button onclick="check(this)">확인</button> <span class="res"></span></div>
+    <details><summary>풀이 보기</summary>
+      <ol><li>필요한 근거 2개 중 5개 안에서 찾은 것은 제3조 1개 → Recall@5 = 1 ÷ 2 = <b>0.5</b></li>
+      <li>정답 근거 중 <b>어느 것이든</b> 처음 나온 등수는 1등 → 역순위 = <b>1</b></li></ol>
+      <p>말로 하면: "첫 근거는 맨 위에서 찾았지만, 두 번째 근거를 놓쳐서 반쪽짜리 답이 나올 수 있다."</p></details>
+  </div>
 
-  <h3>마무리: MRR</h3>
-  <p>위 네 문제의 역순위 0.333, 0.167, 1.0, 0.5를 평균 내면?</p>
-  <details><summary>답 보기</summary>(0.333 + 0.167 + 1.0 + 0.5) ÷ 4 = <b>0.5</b>. 평균 Recall@5는 (1 + 0 + 0.5 + 1) ÷ 4 = 0.625예요.</details>
-</section>
+  <div class="prob" data-p="4">
+    <h3>문제 4. 둘 중 하나만 찾아도 되는 근거</h3>
+    <p>약관 앞부분의 <b>요약표</b>(앞부분#7)와 본문의 <b>비급여특약 제3조</b>는 같은 내용이에요. 그래서 재홍이 "둘 중 하나만 찾아도 정답"으로 정했어요. 이런 걸 이 교재에서는 <b>정답 묶음</b>이라고 불러요. 이 질문의 정답 묶음은 1개예요.</p>
+    <div class="rank"><span>1등 제1조</span><span class="hit">2등 비급여특약 제3조</span><span class="hit">3등 앞부분#7</span><span>4등 제9조</span><span>5등 제10조</span></div>
+    <div class="ans">Recall@5 <input data-a="1" size="5"> 역순위 <input data-a="0.5" size="5"> <button onclick="check(this)">확인</button> <span class="res"></span></div>
+    <details><summary>풀이 보기</summary>
+      <ol><li>정답 묶음은 1개예요. 그 묶음에서 하나라도 5개 안에 있나요? 둘 다 있어요. 그래도 묶음 1개를 찾은 것뿐이라 Recall@5 = 1 ÷ 1 = <b>1</b> (2가 아니에요!)</li>
+      <li>묶음에 속한 것이 처음 나온 등수는 2등 → 역순위 = <b>0.5</b></li></ol>
+      <p>말로 하면: "같은 내용을 두 번 찾았다고 점수를 두 번 주지 않는다."</p></details>
+  </div>
 
-<section id="s5">
-  <h2><span class="no">5</span>함수 명세 (파일: <code>src/insure_copilot/evaluation/retrieval_metrics.py</code>)</h2>
-  <table>
-    <tr><th>함수</th><th>입력</th><th>출력</th><th>예외</th></tr>
-    <tr><td><code>recall_at_k(retrieved, gold_groups, k=5)</code></td><td>검색 결과 키 목록(0번이 1등), 정답 묶음 목록(묶음은 집합)</td><td>상위 k개에서 찾은 묶음 수 ÷ 전체 묶음 수</td><td>묶음이 0개면 ValueError</td></tr>
-    <tr><td><code>reciprocal_rank(retrieved, gold_groups)</code></td><td>같음</td><td>어느 묶음에든 속한 키가 처음 나온 등수 r → 1/r, 없으면 0.0</td><td>묶음이 0개면 ValueError</td></tr>
-    <tr><td><code>mean_reciprocal_rank(ranks)</code></td><td>문항별 역순위 목록</td><td>평균</td><td>목록이 비면 ValueError</td></tr>
-  </table>
-  <div class="note"><b>등수는 1부터</b> 세요. 파이썬 목록 번호는 0부터라서, 0번째 = 1등이에요. 여기서 가장 많이 틀려요.</div>
-  <p>함수 위의 <code>TODO(재홍): 무엇을 왜 하는가 한 문장</code> docstring도 직접 채워요. 예시 형식: "○○를 계산해 △△를 판단하기 위해 쓴다."</p>
-</section>
+  <div class="prob" data-p="5">
+    <h3>마지막: 네 문제의 평균 내기</h3>
+    <p>골든셋에는 문항이 여러 개라서, 문항마다 점수를 구한 뒤 <b>평균</b>을 내요. 역순위의 평균이 바로 <b>MRR</b>이에요. 위 네 문제의 역순위로 MRR을 구해 보세요.</p>
+    <div class="ans">MRR <input data-a="0.5" size="5"> 평균 Recall@5 <input data-a="0.625" size="5"> <button onclick="check(this)">확인</button> <span class="res"></span></div>
+    <details><summary>풀이 보기</summary>
+      MRR = (0.333 + 0.167 + 1 + 0.5) ÷ 4 = <b>0.5</b> · 평균 Recall@5 = (1 + 0 + 0.5 + 1) ÷ 4 = <b>0.625</b>
+      <p>말로 하면: "정답 근거를 평균 62.5% 찾았고, 찾은 경우 대체로 2등쯤에 있었다."</p></details>
+  </div>
 
-<section id="s6">
-  <h2><span class="no">6</span>필요한 파이썬 문법 카드 (보험과 무관한 예시)</h2>
-  <div class="grid2">
-    <div class="card"><h4>① 앞에서 n개 자르기 (슬라이싱)</h4>
-<pre>fruits = ["사과", "배", "감", "귤"]
-fruits[:2]   <span class="c"># ['사과', '배']</span>
-fruits[:10]  <span class="c"># 개수보다 커도 오류 없음 → 전부</span></pre></div>
-    <div class="card"><h4>② 집합(set)과 "들어 있나"</h4>
-<pre>basket = {"사과", "배"}
-"배" in basket        <span class="c"># True</span>
-{"감", "배"} &amp; basket  <span class="c"># {'배'} 겹치는 것</span>
-set(["사과", "사과"]) <span class="c"># {'사과'} 중복 제거</span></pre></div>
-    <div class="card"><h4>③ 하나라도 참이면 (any)</h4>
-<pre>prices = [500, 1200, 800]
-any(p &gt; 1000 for p in prices)  <span class="c"># True</span></pre></div>
-    <div class="card"><h4>④ 번호와 함께 돌기 (enumerate)</h4>
-<pre>for no, f in enumerate(["사과", "배"], start=1):
-    print(no, f)   <span class="c"># 1 사과 / 2 배</span></pre></div>
-    <div class="card"><h4>⑤ 조건에 맞는 개수 세기</h4>
-<pre>scores = [70, 95, 88]
-count = 0
-for s in scores:
-    if s &gt;= 80:
-        count += 1   <span class="c"># count == 2</span></pre></div>
-    <div class="card"><h4>⑥ 잘못된 입력 알리기 (raise)</h4>
-<pre>if not scores:          <span class="c"># 빈 목록이면</span>
-    raise ValueError("점수가 없어요")
-total / len(scores)     <span class="c"># 평균</span></pre></div>
+  <div class="ok">다 맞혔다면 계산 방법은 이미 알고 있는 거예요. 이제 이걸 컴퓨터에게 시키기만 하면 돼요. 방금 문제를 풀 때 머릿속으로 한 일을 정리하면 이래요.
+    <ol style="margin:6px 0 0">
+      <li>위에서 5개만 잘라서 본다</li>
+      <li>정답 묶음마다 "5개 안에 이 묶음 것이 있나?"를 확인해 개수를 센다</li>
+      <li>센 수를 전체 묶음 수로 나눈다 → Recall@5</li>
+      <li>(역순위는) 1등부터 하나씩 내려가며, 정답이 처음 나오면 1 ÷ 등수</li>
+    </ol>
+    이 네 줄이 곧 함수의 설계도예요.
   </div>
 </section>
 
+<section id="s5">
+  <h2><span class="no">5</span>함수가 뭔지, 내가 채울 칸이 어디인지</h2>
+  <div class="task">
+    <div><b>이번 절에서 할 일</b> · <b>읽기만</b> 해요. 내가 만들 함수 3개가 무엇을 받고 무엇을 돌려주는지 알아요.</div>
+    <div><b>걸리는 시간</b> · 5분</div>
+  </div>
+  <h3>함수는 "계산기 버튼 하나"예요</h3>
+  <p>계산기의 √ 버튼은 숫자를 하나 받아서(입력) 제곱근을 돌려줘요(출력). 함수도 똑같아요. 이번에 만들 버튼은 세 개예요.</p>
+  <table>
+    <tr><th>버튼(함수) 이름</th><th>넣는 것</th><th>돌려받는 것</th><th>4절의 어느 계산?</th></tr>
+    <tr><td><code>recall_at_k</code></td><td>검색 결과 목록, 정답 묶음 목록</td><td>Recall@5 숫자 (0~1)</td><td>문제 1~4의 첫 번째 칸</td></tr>
+    <tr><td><code>reciprocal_rank</code></td><td>검색 결과 목록, 정답 묶음 목록</td><td>역순위 숫자 (0~1)</td><td>문제 1~4의 두 번째 칸</td></tr>
+    <tr><td><code>mean_reciprocal_rank</code></td><td>문항별 역순위 목록</td><td>그 평균 = MRR</td><td>마지막 문제</td></tr>
+  </table>
+  <h3>컴퓨터는 문제 3을 이렇게 받아요</h3>
+  <p>사람에겐 상자 그림으로 보였던 것이, 컴퓨터에겐 이런 글자로 들어와요.</p>
+<pre><span class="c"># 검색 결과: 대괄호 [ ] 안에 1등부터 순서대로</span>
+retrieved = ["제3조", "제4조", "제5조", "제6조", "제7조"]
+<span class="c"># 정답 묶음 2개: 중괄호 { } 하나가 묶음 하나</span>
+gold_groups = [{"제3조"}, {"제19조"}]
+<span class="c"># 문제 4처럼 둘 중 하나만 찾아도 되면, 한 중괄호 안에 둘을 넣어요</span>
+gold_groups = [{"앞부분#7", "비급여특약 제3조"}]</pre>
+  <p>그래서 <code>recall_at_k(retrieved, gold_groups)</code>를 부르면 <b>0.5</b>가, <code>reciprocal_rank(retrieved, gold_groups)</code>를 부르면 <b>1.0</b>이 나와야 해요. 문제 3에서 직접 구한 숫자와 같죠.</p>
+  <h3>내가 채울 칸</h3>
+  <p>저장소 파일 <code>src/insure_copilot/evaluation/retrieval_metrics.py</code>에 버튼 껍데기만 만들어 뒀어요. 재홍이 채울 곳은 두 군데예요.</p>
+  <ol>
+    <li><code>TODO(재홍): 무엇을 왜 하는가 한 문장</code> → 이 함수를 한 문장으로 설명. 예: "검색 상위 k개 안에 정답 근거가 들어왔는지 비율로 계산해, 검색이 근거를 놓치는지 보려고 쓴다."</li>
+    <li><code>raise NotImplementedError(...)</code> 줄 → 지우고 그 자리에 4절 마지막에 정리한 계산 순서를 코드로.</li>
+  </ol>
+  <div class="note"><b>꼭 기억할 것 두 가지</b><br>
+  ① 컴퓨터는 목록 번호를 <b>0부터</b> 세요. 1등이 0번이에요. 역순위를 계산할 때 등수는 1부터 세야 해서 여기서 가장 많이 틀려요.<br>
+  ② 정답 묶음이 하나도 없으면(빈 목록) 0으로 나누게 돼요. 이때는 계산하지 말고 "잘못된 입력"이라고 알리게(ValueError) 해요.</div>
+</section>
+
+<section id="s6">
+  <h2><span class="no">6</span>손으로 한 동작을 파이썬으로 바꾸는 표현</h2>
+  <div class="task">
+    <div><b>이번 절에서 할 일</b> · 표를 보며 "4절에서 내가 한 동작"이 파이썬으로 어떻게 쓰이는지 연결해요. 예시는 일부러 보험과 무관한 과일로 했어요. 그대로 베끼면 안 되고, 내 문제에 맞게 바꿔 써야 해요.</div>
+    <div><b>걸리는 시간</b> · 10분 · 원하면 각 예시를 파이썬 창에 직접 쳐 봐도 좋아요.</div>
+  </div>
+  <table>
+    <tr><th>4절에서 내가 한 동작</th><th>파이썬 표현 (과일 예시)</th><th>결과</th></tr>
+    <tr><td>"위에서 5개만 본다"</td><td><code>fruits[:2]</code> — 앞에서 2개 자르기</td><td><code>["사과", "배"]</code></td></tr>
+    <tr><td>"이 중에 있나?"</td><td><code>"배" in basket</code></td><td><code>True</code> / <code>False</code></td></tr>
+    <tr><td>"두 무리에 겹치는 게 있나?"</td><td><code>{"감", "배"} &amp; {"사과", "배"}</code> — 겹치는 것만 남김. 비어 있으면 겹치는 게 없다는 뜻</td><td><code>{"배"}</code></td></tr>
+    <tr><td>"목록을 무리(집합)로 바꾼다"</td><td><code>set(["사과", "배"])</code></td><td><code>{"사과", "배"}</code></td></tr>
+    <tr><td>"하나씩 보면서 세기"</td><td><pre style="margin:4px 0">count = 0
+for s in [70, 95, 88]:
+    if s &gt;= 80:
+        count += 1</pre></td><td><code>count</code>는 2</td></tr>
+    <tr><td>"1등부터 등수를 붙이며 내려가기"</td><td><code>for no, f in enumerate(fruits, start=1):</code></td><td><code>no</code>가 1, 2, 3…</td></tr>
+    <tr><td>"찾으면 바로 답하고 끝"</td><td>반복문 안에서 <code>return 값</code></td><td>그 자리에서 함수가 끝남</td></tr>
+    <tr><td>"잘못된 입력이면 알린다"</td><td><code>if not scores: raise ValueError("…")</code></td><td>오류 메시지</td></tr>
+    <tr><td>"평균 낸다"</td><td><code>sum(scores) / len(scores)</code></td><td>합 ÷ 개수</td></tr>
+  </table>
+</section>
+
 <section id="s7">
-  <h2><span class="no">7</span>힌트 (막힐 때만 하나씩 펼쳐요)</h2>
-  <h3>recall_at_k</h3>
-  <details><summary>힌트 1 — 설계 질문</summary>"상위 k개"를 먼저 따로 떼어 두면 그다음 질문이 쉬워져요. 각 묶음마다 물을 질문은 하나예요: "이 묶음과 상위 k개가 겹치나?"</details>
-  <details><summary>힌트 2 — 단계를 말로</summary>① 묶음이 없으면 ValueError ② 상위 k개를 집합으로 ③ 묶음을 하나씩 보며 겹치면 1 더하기 ④ 센 수 ÷ 묶음 수</details>
-  <details><summary>힌트 3 — 쓸 문법</summary>카드 ①(자르기) + ②(집합·겹치는 것) + ⑤(개수 세기) + ⑥(빈 입력). 묶음 하나를 세는 건 한 번이라 "한 번만 세기"가 저절로 지켜져요.</details>
-  <h3>reciprocal_rank</h3>
-  <details><summary>힌트 1 — 설계 질문</summary>"어느 묶음에든 속하나?"를 매번 묶음 전체를 돌며 확인할 수도 있고, 처음에 모든 묶음을 하나의 집합으로 합쳐 둘 수도 있어요. 어느 쪽이 읽기 쉬운가요?</details>
-  <details><summary>힌트 2 — 단계를 말로</summary>① 묶음이 없으면 ValueError ② 결과를 1등부터 차례로 보며 ③ 정답이면 그 자리에서 1/등수를 돌려주고 끝 ④ 끝까지 없으면 0.0</details>
-  <details><summary>힌트 3 — 쓸 문법</summary>카드 ④(enumerate, start=1) + ②(in) 또는 ③(any). 자르기(①)는 쓰지 않아요.</details>
-  <h3>mean_reciprocal_rank</h3>
-  <details><summary>힌트</summary>카드 ⑥ 하나면 돼요. 빈 목록 확인 → 합 ÷ 개수.</details>
+  <h2><span class="no">7</span>직접 써 보기 (막히면 힌트)</h2>
+  <div class="task">
+    <div><b>이번 절에서 할 일</b> · <b>코드를 직접 써요.</b> 쓰는 곳은 메모장이든 VS Code든 상관없어요. 다 쓰면 8절대로 대화창에 붙여 넣으면 돼요.</div>
+    <div><b>걸리는 시간</b> · 15~20분 · 가장 쉬운 <code>mean_reciprocal_rank</code>부터 시작하길 추천해요.</div>
+    <div><b>힌트 사용법</b> · 막혔을 때 1번부터 하나만 펼쳐요. 힌트를 봤다고 감점 같은 건 없어요. 정답 코드는 어디에도 없어요.</div>
+  </div>
+  <h3>① mean_reciprocal_rank (워밍업, 3줄 정도)</h3>
+  <details><summary>힌트</summary>6절 표의 마지막 두 줄이 전부예요. 비어 있는지 먼저 확인하고, 아니면 평균을 돌려줘요.</details>
+  <h3>② recall_at_k</h3>
+  <details><summary>힌트 1 — 어디서부터 생각할까</summary>4절 마지막 정리의 1~3번 줄이 그대로 순서예요. 먼저 "위에서 k개"를 따로 떼어 이름을 붙여 두면(예: top) 다음 단계가 쉬워져요.</details>
+  <details><summary>힌트 2 — 묶음 하나를 어떻게 확인할까</summary>묶음은 집합이에요. "이 묶음과 top이 겹치나?"를 물으면 돼요. 6절의 "겹치는 게 있나?" 줄을 보세요. 겹치는 것이 비어 있지 않으면 찾은 거예요.</details>
+  <details><summary>힌트 3 — 문제 4(두 번 세지 않기)는 어떻게 지키나</summary>묶음 단위로 반복하면 묶음 하나당 최대 1번만 세게 돼요. 따로 신경 쓸 필요가 없어요. 조각 단위로 반복하면 두 번 세는 실수가 생겨요.</details>
+  <h3>③ reciprocal_rank</h3>
+  <details><summary>힌트 1 — 어디서부터 생각할까</summary>4절 정리의 4번 줄이에요. 이번엔 5개로 자르지 않아요(문제 2). 1등부터 내려가며 등수가 필요하니 6절의 "등수를 붙이며 내려가기" 줄을 보세요.</details>
+  <details><summary>힌트 2 — "어느 묶음이든"을 어떻게 확인할까</summary>방법은 두 가지예요. (가) 조각 하나를 볼 때마다 묶음들을 다 돌며 확인, (나) 시작할 때 모든 묶음을 하나의 큰 집합으로 합쳐 두고 그 안에 있는지만 확인. 읽기 쉬운 쪽을 고르세요.</details>
+  <details><summary>힌트 3 — 끝까지 못 찾으면</summary>반복문이 끝까지 돌았다는 건 정답이 없었다는 뜻이에요. 반복문 <b>바깥</b> 마지막 줄에서 0.0을 돌려줘요.</details>
 </section>
 
 <section id="s8">
-  <h2><span class="no">8</span>제출 방법</h2>
+  <h2><span class="no">8</span>제출하고 확인받기</h2>
+  <div class="task">
+    <div><b>이번 절에서 할 일</b> · 쓴 코드를 대화창에 보내요. 확인은 제가 시험을 돌려서 알려 드려요.</div>
+  </div>
   <ol>
-    <li>함수 3개(docstring 포함)를 대화창에 그대로 붙여 넣고 "직접 작성 끝났어, 저장하고 시험 돌려줘"라고 보내요.</li>
-    <li>저는 <b>한 글자도 고치지 않고</b> 파일에 저장한 뒤 <code>uv run pytest tests/test_retrieval_metrics.py</code> 결과만 알려 드려요. 지금은 16개 모두 "건너뜀" 상태예요.</li>
-    <li>틀린 시험이 있으면 시험 이름과 기대값·실제값만 알려 드려요. 고치는 건 재홍 몫이고, 힌트는 요청할 때만 드려요.</li>
-    <li>16개가 통과하면 그 함수로 17문항 베이스라인 Recall@5·MRR을 재요.</li>
+    <li>함수 3개를 (docstring 한 문장 포함) 통째로 복사해 대화창에 붙여 넣고 <b>"직접 작성 끝났어, 저장하고 시험 돌려줘"</b>라고 보내요.</li>
+    <li>저는 <b>한 글자도 고치지 않고</b> 파일에 저장한 뒤 시험 16개를 돌려요. 시험 16개는 4절 문제와 같은 종류의 문제를 컴퓨터가 자동으로 내는 거예요.</li>
+    <li>결과는 "16개 중 몇 개 통과"로 알려 드려요. 틀린 게 있으면 어떤 경우에서 몇이 나와야 하는데 몇이 나왔는지만 알려 드려요. 고치는 건 재홍 몫이고, 원하면 힌트를 드려요.</li>
+    <li>16개가 모두 통과하면, 그 함수로 골든셋 17문항의 진짜 Recall@5·MRR을 재요. 그 숫자가 포트폴리오에 들어가요.</li>
   </ol>
-  <div class="ok">시험 이름만 봐도 무엇을 확인하는지 알 수 있어요: <code>test_recall_cut_at_k</code>(5등 밖은 안 셈), <code>test_recall_group_counted_once</code>(묶음은 한 번만), <code>test_rr_not_cut_at_5</code>(역순위는 안 자름) 등.</div>
+  <table>
+    <tr><th>시험 이름 (일부)</th><th>4절의 어느 문제와 같나</th></tr>
+    <tr><td><code>test_rr_third</code></td><td>문제 1 (3등 → 0.333)</td></tr>
+    <tr><td><code>test_recall_cut_at_k</code>, <code>test_rr_not_cut_at_5</code></td><td>문제 2 (6등 → Recall 0, 역순위 0.167)</td></tr>
+    <tr><td><code>test_recall_partial_groups</code></td><td>문제 3 (두 근거 중 하나 → 0.5)</td></tr>
+    <tr><td><code>test_recall_group_counted_once</code></td><td>문제 4 (같은 묶음 두 번 → 1)</td></tr>
+    <tr><td><code>test_mrr_average</code></td><td>마지막 문제 (평균)</td></tr>
+  </table>
 </section>
 
 <section id="s9">
   <h2><span class="no">9</span>남에게 설명하기 연습 (이 챕터의 진짜 목표)</h2>
+  <div class="task"><div><b>이번 절에서 할 일</b> · 아래 칸에 <b>내 말로 글을 써요.</b> 쓴 다음 소리 내어 1분 안에 읽어 봐요. 막히는 곳이 아직 덜 이해한 곳이에요.</div><div><b>확인 방법</b> · 대본을 복사해 대화창에 보내면, 면접관 입장에서 피드백해 드려요.</div></div>
   <h3>① 1분 설명 대본 — 빈칸을 내 말로 채워요</h3>
   <p class="muted">뼈대: 무엇을 → 왜 → 어떻게 계산 → 우리 숫자 → 한계 → 다음 행동. 마지막은 "측정해서 판단한다"로 끝내요.</p>
   <textarea data-k="script" placeholder="예) 검색 품질을 보려고 Recall@5와 MRR을 썼습니다. Recall@5는 … 이고, MRR은 … 입니다. 골든셋 17문항에서 … 였고, … 라는 한계가 있어서 다음에는 … 을 측정해 판단하려 합니다."></textarea>
@@ -256,6 +344,7 @@ total / len(scores)     <span class="c"># 평균</span></pre></div>
 
 <section id="s10">
   <h2><span class="no">10</span>설계 질문과 자가 점검</h2>
+  <div class="task"><div><b>이번 절에서 할 일</b> · 설계 질문은 코드 쓰기 전에 <b>생각만</b> 해 봐요(답 안 적어도 돼요). 자가 점검 3문항은 칸에 <b>답을 적고</b> [복사] → 대화창에 보내면 문항별로 피드백해 드려요.</div></div>
   <h3>설계 질문 (코드 쓰기 전에 생각해 볼 것)</h3>
   <ol>
     <li>검색 결과에 같은 키가 두 번 나오면 Recall은 어떻게 돼야 하나요?</li>
@@ -297,6 +386,17 @@ total / len(scores)     <span class="c"># 평균</span></pre></div>
   function copyAll() {
     const t = ["sq1", "sq2", "sq3"].map((k, i) => `Q${i + 1}. ` + document.querySelectorAll("#s10 .q")[i].textContent.replace(/^Q\d\.\s*/, "") + "\n답: " + document.querySelector(`textarea[data-k=${k}]`).value).join("\n\n");
     navigator.clipboard.writeText(t).then(() => flash("saved-all", "복사했어요"));
+  }
+  function check(btn) {
+    const box = btn.closest(".prob"); let ok = true;
+    box.querySelectorAll("input[data-a]").forEach(i => {
+      const v = parseFloat((i.value || "").replace(/[^0-9./-]/g, "").replace(/^(\d+)\/(\d+)$/, (m, a, b) => a / b));
+      const good = !isNaN(v) && Math.abs(v - parseFloat(i.dataset.a)) < 0.01;
+      i.style.borderColor = good ? "#1f7a4d" : "#b3261e"; ok = ok && good; });
+    const r = box.querySelector(".res");
+    r.textContent = ok ? "맞았어요!" : "다시 볼까요? 풀이를 펼쳤어요.";
+    r.className = "res " + (ok ? "good" : "bad");
+    if (!ok) box.querySelector("details").open = true;
   }
 </script>
 </body>
