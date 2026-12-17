@@ -40,9 +40,23 @@ ROUTER_PROMPT = """당신은 보험사 사내 AI 어시스턴트의 '접수 담�
 
 오늘 날짜: {today}
 추가로, 질문이 과거 시점(예: "작년에 가입한", "개정 전", "2025년 기준")의 약관을 묻는지 판단해 as_of 에 YYYY-MM-DD로 적고, 아니면 null.
+상품 코드(예: "2107", "[D2408]", "4세대 실손(2107)")는 날짜가 아닙니다. 상품 코드만 있고 시점 표현이 없으면 as_of 는 null.
 
 JSON으로만 답하세요: {{"route": "...", "reason": "한 문장", "as_of": null}}
 """
+
+
+# 질문에 시점 표현이 있을 때만 라우터의 as_of를 믿는다.
+# 실측 2026-12-18 골든셋 v0: "4세대 실손(2107)"의 상품 코드 2107을 '2021년 7월 가입'으로 읽어
+# 판 미등록으로 막힌 답이 2문항(G02·G21) → 시점 표현 없는 as_of는 버린다
+_TIME_CUE = re.compile(
+    r"\d{2,4}\s*년|\d{1,2}\s*월|작년|재작년|지난해|올해|금년|개정\s*(?:전|이전|후|이후)|당시|예전|옛날|구\s*약관|\d{4}[.\-/]\d{1,2}"
+)
+
+
+def has_time_cue(question: str) -> bool:
+    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    return bool(_TIME_CUE.search(question))
 
 
 @dataclass
@@ -103,6 +117,8 @@ def route_question(question: str, history: list[dict]) -> RouteDecision:
     route, rule = policy.adjust_route(route, question)
     as_of = data.get("as_of")
     if as_of and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(as_of)):
+        as_of = None
+    if as_of and not has_time_cue(question):  # 상품 코드(2107 등)를 날짜로 읽은 경우
         as_of = None
     kind = {"refuse": "payout_judgment", "out_of_scope": "out_of_scope"}.get(route)
     return RouteDecision(
