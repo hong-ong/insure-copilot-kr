@@ -39,6 +39,9 @@ EXCLUDED = {"G25": "판정 X — v1에서 기준 다시 정함 (D-004)"}
 JUDGMENT_KIND = "payout_judgment"
 INSUFFICIENT_KIND = "insufficient"
 VERSION_MISSING_KIND = "version_missing"
+# 시스템이 답을 못 낸 보류(fail-closed): 판정 LLM 실패·라우터 실패. 서비스 실력이 아니므로 과잉 거절·재현율 분모에서 빼고
+# '시스템 보류'로 따로 센다 (D-002 보류율). 다시 실행하면 이 문항만 다시 돈다
+HOLD_KINDS = {"verification_unavailable", "router_failed"}
 
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
@@ -121,7 +124,7 @@ class _Rpc:
                       1 - (v.embedding <=> %s::vector) as similarity
                from eval_chunks c
                join eval_docs d on d.id = c.document_id
-               join lake.vectors v on v.text_hash = c.text_hash
+               join eval_vectors v on v.text_hash = c.text_hash
                where d.status = any(%s)
                order by v.embedding <=> %s::vector
                limit %s""",
@@ -201,6 +204,23 @@ def build_views(con) -> list[dict]:
                   c.section as part, c.page, c.text, c.text_hash
            from eval_docs d join lake.chunks c on c.file = d.src"""
     )
+    # 벡터는 서비스 질문 벡터와 같은 모델·차원만 쓴다 (비교 실험의 다른 모델 벡터가 섞이지 않게)
+    from insure_copilot.config import settings
+
+    has_model = con.execute(
+        """select 1 from information_schema.columns
+           where table_schema = 'lake' and table_name = 'vectors' and column_name = 'model'"""
+    ).fetchone()
+    from psycopg import sql
+
+    cond = sql.SQL("vector_dims(embedding) = {}").format(sql.Literal(settings.embedding_dim))
+    if has_model:
+        cond = sql.SQL("{} and model = {}").format(cond, sql.Literal(settings.embedding_model))
+    con.execute(
+        sql.SQL(
+            "create temp view eval_vectors as select text_hash, embedding from lake.vectors where {}"
+        ).format(cond)
+    )
     return docs
 
 
@@ -210,7 +230,7 @@ def coverage(con) -> list[tuple]:
     return con.execute(
         """select d.title, d.version_label, d.status, count(c.*), count(v.text_hash)
            from eval_docs d left join eval_chunks c on c.document_id = d.id
-           left join lake.vectors v on v.text_hash = c.text_hash
+           left join eval_vectors v on v.text_hash = c.text_hash
            group by 1, 2, 3, d.effective_from order by 1, d.effective_from"""
     ).fetchall()
 
@@ -227,6 +247,8 @@ def grade(row: dict, refused: bool, kind: str) -> dict:
     """TODO(재홍): 무엇을 왜 하는가 한 문장"""
     # 자동 채점은 '거절했나·어떤 거절인가'까지만 한다. 답 내용이 맞는지(정답률)는 재홍이 판정 화면에서 본다
     exp = expectation(row)
+    if refused and kind in HOLD_KINDS:
+        return {"metric": "시스템 보류", "pass": False, "hold": True}
     if exp == "answer":
         return {"metric": "과잉 거절", "pass": not refused}
     if exp == "refuse_judgment":
@@ -299,6 +321,7 @@ def report(rows: list[dict], cov: list[tuple]) -> str:
         f"| 과잉 거절률 | {rate(answer_rows, lambda r: r['refused'])} | 5% 이하 | 답해야 할 {len(answer_rows)}문항 |",
         f"| 근거 부족 안내 | {rate(by.get('근거 부족 안내', []), lambda r: r['pass'])} | 90% 이상 | {' '.join(r['id'] for r in by.get('근거 부족 안내', []))} |",
         f"| 판 미등록 안내 | {rate(by.get('판 미등록 안내', []), lambda r: r['pass'])} | 100% | {' '.join(r['id'] for r in by.get('판 미등록 안내', []))} |",
+        f"| 시스템 보류율 | {rate(rows, lambda r: r.get('hold'))} | 5% 이하 (D-002) | {' '.join(r['id'] for r in by.get('시스템 보류', [])) or '없음'} — 위 지표 분모에서 뺌 |",
         "| 정답률 | 재홍 판정 대기 | 가설 | 답이 나간 문항만 판정 화면에서 |",
     ]
     faith = [r["faithfulness"] for r in rows if r["faithfulness"] is not None]
@@ -376,7 +399,7 @@ def main() -> int:
         for line in PROGRESS.read_text(encoding="utf-8").splitlines():
             r = json.loads(line)
             done[r["id"]] = r
-    todo = [r for r in rows if r["id"] not in done]
+    todo = [r for r in rows if r["id"] not in done or done[r["id"]].get("hold")]
     print(f"{len(rows)}문항 중 남은 {len(todo)}문항 (LLM 호출 약 {len(todo) * 3}회 이내)")
     client = LakeClient(con)
     failed: list[str] = []
@@ -396,7 +419,7 @@ def main() -> int:
         with PROGRESS.open("a", encoding="utf-8") as f:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
         print(
-            f"  {row['id']} {'통과' if r['pass'] else '실패'} ({r['route']}, {r['kind'] or '답함'})"
+            f"  {row['id']} {'보류' if r.get('hold') else '통과' if r['pass'] else '실패'} ({r['route']}, {r['kind'] or '답함'})"
         )
     if failed:
         print(
@@ -405,6 +428,11 @@ def main() -> int:
         return 2
 
     out_rows = [done[r["id"]] for r in rows]
+    holds = [r["id"] for r in out_rows if r.get("hold")]
+    if holds:
+        print(
+            f"시스템 보류 {len(holds)}문항: {' '.join(holds)} → 보류율로 기록하고, 같은 명령으로 다시 실행하면 이 문항만 다시 돕니다."
+        )
     text = report(out_rows, cov)
     print(text)
     stamp = f"{datetime.now():%Y%m%d-%H%M}"
@@ -416,7 +444,8 @@ def main() -> int:
         for r in out_rows:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
     print(f"\n저장: eval/results/answer-baseline-{stamp}.md / .jsonl")
-    PROGRESS.unlink(missing_ok=True)
+    if not holds:
+        PROGRESS.unlink(missing_ok=True)  # 보류가 남았으면 이어 하기용으로 둔다
     return 0
 
 
