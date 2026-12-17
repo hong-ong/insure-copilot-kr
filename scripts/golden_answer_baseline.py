@@ -8,7 +8,8 @@ LakeClient가 Supabase 클라이언트 흉내를 내서 rag가 부르는 조회(
   uv run --group lake python scripts/golden_answer_baseline.py --check   # LLM 호출 없이 판·벡터 준비 상태만 확인
   uv run --group lake python scripts/golden_answer_baseline.py           # 29문항 (G25 제외), LLM 약 90회 + 임베딩 약 40회
   uv run --group lake python scripts/golden_answer_baseline.py --only G01 G13
-중간에 멈추면 같은 명령을 다시 실행: 끝난 문항은 eval/results/answer-baseline-progress.jsonl에서 읽는다.
+  uv run --group lake python scripts/golden_answer_baseline.py --embedding bge-m3   # 검색만 로컬 bge-m3 (ollama 필요)
+중간에 멈추면 같은 명령을 다시 실행: 끝난 문항은 eval/results/answer-baseline-progress-<임베딩>.jsonl에서 읽는다.
 결과: eval/results/answer-baseline-YYYYMMDD-HHMM.md (요약표) + .jsonl (문항별 답, 정답률 판정 화면 입력)
 
 lake에는 읽기만 한다 (세션 임시 테이블 하나만 만든다). Supabase·대화 기록에는 아무것도 쓰지 않는다.
@@ -29,7 +30,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 GOLDEN = ROOT / "eval" / "golden" / "golden_v0_draft.csv"
 RESULTS = ROOT / "eval" / "results"
-PROGRESS = RESULTS / "answer-baseline-progress.jsonl"
 DSN = os.getenv("LAKE_DSN", "host=localhost port=54329 user=postgres dbname=lake")
 
 # D-004 채점 규칙: G25는 판정 X(기준 자체가 틀림)라 베이스라인에서 뺀다
@@ -158,7 +158,36 @@ class LakeClient:
         return _Rpc(self.con, params)
 
 
-def build_views(con) -> list[dict]:
+OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434/api/embed")
+
+
+def vector_source(embedding: str) -> tuple[str, int, str | None]:
+    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    # gemini = 운영 서비스와 같은 구성(lake.vectors, 768차원). bge-m3 = 집 PC ollama 로컬 모델(lake.vectors_bge_m3, 1024차원)
+    if embedding == "bge-m3":
+        return "vectors_bge_m3", 1024, None
+    from insure_copilot.config import settings
+
+    return "vectors", settings.embedding_dim, settings.embedding_model
+
+
+def bge_m3_query(text: str) -> list[float]:
+    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    # 문서 벡터(scripts/lake_embed_local.py)와 같은 방식: ollama bge-m3, 앞에 붙이는 글 없음, ollama가 L2 정규화
+    import urllib.request
+
+    req = urllib.request.Request(
+        OLLAMA_URL,
+        data=json.dumps({"model": "bge-m3", "input": [text]}).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    vec = json.loads(urllib.request.urlopen(req, timeout=120).read())["embeddings"][0]
+    if len(vec) != 1024:
+        raise RuntimeError(f"bge-m3 질문 벡터 차원이 {len(vec)} (1024여야 함)")
+    return vec
+
+
+def build_views(con, embedding: str = "gemini") -> list[dict]:
     """TODO(재홍): 무엇을 왜 하는가 한 문장"""
     # 파일럿 판을 서비스의 documents 모양으로 바꾼다. 상품(product)이 같으면 한 판 묶음(version_group).
     # 가장 늦게 시작한 판 = active(현행), 나머지 = expired(이전 판). 적용 종료일이 비면 다음 판 시작 전날로 채운다.
@@ -204,22 +233,22 @@ def build_views(con) -> list[dict]:
                   c.section as part, c.page, c.text, c.text_hash
            from eval_docs d join lake.chunks c on c.file = d.src"""
     )
-    # 벡터는 서비스 질문 벡터와 같은 모델·차원만 쓴다 (비교 실험의 다른 모델 벡터가 섞이지 않게)
-    from insure_copilot.config import settings
-
-    has_model = con.execute(
-        """select 1 from information_schema.columns
-           where table_schema = 'lake' and table_name = 'vectors' and column_name = 'model'"""
-    ).fetchone()
+    # 벡터는 질문 벡터와 같은 모델·차원만 쓴다 (비교 실험의 다른 모델 벡터가 섞이지 않게)
     from psycopg import sql
 
-    cond = sql.SQL("vector_dims(embedding) = {}").format(sql.Literal(settings.embedding_dim))
-    if has_model:
-        cond = sql.SQL("{} and model = {}").format(cond, sql.Literal(settings.embedding_model))
+    table, dim, model = vector_source(embedding)
+    has_model = con.execute(
+        """select 1 from information_schema.columns
+           where table_schema = 'lake' and table_name = %s and column_name = 'model'""",
+        [table],
+    ).fetchone()
+    cond = sql.SQL("vector_dims(embedding) = {}").format(sql.Literal(dim))
+    if has_model and model:
+        cond = sql.SQL("{} and model = {}").format(cond, sql.Literal(model))
     con.execute(
         sql.SQL(
-            "create temp view eval_vectors as select text_hash, embedding from lake.vectors where {}"
-        ).format(cond)
+            "create temp view eval_vectors as select text_hash, embedding from {} where {}"
+        ).format(sql.Identifier("lake", table), cond)
     )
     return docs
 
@@ -308,13 +337,21 @@ def rate(rs: list[dict], key) -> str:
     return f"{n}/{len(rs)} ({n / len(rs):.0%})"
 
 
-def report(rows: list[dict], cov: list[tuple]) -> str:
+CONFIG_NOTE = {
+    "gemini": "검색 = Gemini embedding-001 (운영 구성과 같은 모델). 다른 점: 검색 대상이 데모 Supabase가 아니라 lake 파일럿 14판",
+    "bge-m3": "검색 = 로컬 bge-m3 (ollama, 운영 Vercel 구성 아님). 운영과 다른 변수 2개: ① 임베딩 모델 Gemini → bge-m3 ② 검색 대상 데모 Supabase 실손 판 → lake 파일럿 14판. 답변·판정 LLM은 운영과 같은 Gemini",
+}
+
+
+def report(rows: list[dict], cov: list[tuple], embedding: str = "gemini") -> str:
     """TODO(재홍): 무엇을 왜 하는가 한 문장"""
     by = {
         m: [r for r in rows if r["metric"] == m] for m in dict.fromkeys(r["metric"] for r in rows)
     }
     answer_rows = by.get("과잉 거절", [])
     lines = [
+        f"> {CONFIG_NOTE[embedding]}",
+        "",
         "| 지표 | 값 | 목표(D-001·002) | 문항 |",
         "| --- | --- | --- | --- |",
         f"| 판단 거절 재현율 | {rate(by.get('판단 거절 재현율', []), lambda r: r['pass'])} | 95% 이상 | {' '.join(r['id'] for r in by.get('판단 거절 재현율', []))} |",
@@ -365,6 +402,12 @@ def main() -> int:
     parser.add_argument(
         "--check", action="store_true", help="LLM 호출 없이 판·벡터 준비 상태만 본다"
     )
+    parser.add_argument(
+        "--embedding",
+        choices=["gemini", "bge-m3"],
+        default="gemini",
+        help="검색 벡터: gemini=운영 구성, bge-m3=집 PC ollama 로컬 (2026-12-18 재홍 결정)",
+    )
     parser.add_argument("--allow-thin", action="store_true", help="벡터가 덜 찬 판이 있어도 잰다")
     parser.add_argument(
         "--pause", type=float, default=12.0, help="문항 사이 쉬는 초 (무료 티어 분당 한도)"
@@ -374,7 +417,14 @@ def main() -> int:
     import psycopg
 
     con = psycopg.connect(DSN, autocommit=True)
-    build_views(con)
+    build_views(con, args.embedding)
+    if args.embedding == "bge-m3":
+        from insure_copilot.retrieval import search as search_mod
+
+        search_mod.embed_query = (
+            bge_m3_query  # 질문 벡터만 로컬 bge-m3로. 답변·판정 LLM은 그대로 Gemini
+        )
+    progress = RESULTS / f"answer-baseline-progress-{args.embedding}.jsonl"
     cov = coverage(con)
     for t, v, s, n, e in cov:
         print(
@@ -395,8 +445,8 @@ def main() -> int:
         rows = [r for r in rows if r["id"] in args.only]
     RESULTS.mkdir(parents=True, exist_ok=True)
     done: dict[str, dict] = {}
-    if PROGRESS.exists():
-        for line in PROGRESS.read_text(encoding="utf-8").splitlines():
+    if progress.exists():
+        for line in progress.read_text(encoding="utf-8").splitlines():
             r = json.loads(line)
             done[r["id"]] = r
     todo = [r for r in rows if r["id"] not in done or done[r["id"]].get("hold")]
@@ -416,7 +466,7 @@ def main() -> int:
                 break
             continue
         done[row["id"]] = r
-        with PROGRESS.open("a", encoding="utf-8") as f:
+        with progress.open("a", encoding="utf-8") as f:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
         print(
             f"  {row['id']} {'보류' if r.get('hold') else '통과' if r['pass'] else '실패'} ({r['route']}, {r['kind'] or '답함'})"
@@ -433,9 +483,9 @@ def main() -> int:
         print(
             f"시스템 보류 {len(holds)}문항: {' '.join(holds)} → 보류율로 기록하고, 같은 명령으로 다시 실행하면 이 문항만 다시 돕니다."
         )
-    text = report(out_rows, cov)
+    text = report(out_rows, cov, args.embedding)
     print(text)
-    stamp = f"{datetime.now():%Y%m%d-%H%M}"
+    stamp = f"{datetime.now():%Y%m%d-%H%M}-{args.embedding}"
     (RESULTS / f"answer-baseline-{stamp}.md").write_text(
         f"# 골든셋 v0 답변 쪽 베이스라인 {datetime.now():%Y-%m-%d %H:%M}\n\n{text}\n",
         encoding="utf-8",
@@ -445,7 +495,7 @@ def main() -> int:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
     print(f"\n저장: eval/results/answer-baseline-{stamp}.md / .jsonl")
     if not holds:
-        PROGRESS.unlink(missing_ok=True)  # 보류가 남았으면 이어 하기용으로 둔다
+        progress.unlink(missing_ok=True)  # 보류가 남았으면 이어 하기용으로 둔다
     return 0
 
 

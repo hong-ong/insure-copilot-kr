@@ -1,7 +1,7 @@
 """답변 베이스라인 결과(.jsonl)로 재홍이 정답률을 판정하는 HTML 화면을 만든다.
 
 실행: uv run python scripts/golden_answer_judge_html.py                     # 가장 최근 answer-baseline-*.jsonl
-      uv run python scripts/golden_answer_judge_html.py --src eval/results/answer-baseline-20261217-2100.jsonl
+      uv run python scripts/golden_answer_judge_html.py --src eval/results/answer-baseline-20261218-0900-bge-m3.jsonl
 결과: eval/results/answer_judge_v0.html (gitignore). 판정은 화면에서 eval/golden/answer_judgments_v0.csv로 바로 저장한다.
 
 자동 채점(거절했나)은 스크립트가 했고, 이 화면은 '답이 나간 문항의 내용이 기대 답과 맞나'만 사람이 본다.
@@ -122,8 +122,11 @@ def summary_html(summary_md: Path) -> str:
     # 같은 실행의 .md 요약표 앞부분(지표 표)을 화면 위에 그대로 보여 준다
     if not summary_md.exists():
         return ""
-    rows = []
+    rows, notes = [], []
     for line in summary_md.read_text(encoding="utf-8").splitlines()[2:]:
+        if line.startswith(">") and not rows:
+            notes.append(html.escape(line.lstrip("> ")))
+            continue
         if not line.startswith("|"):
             if rows:
                 break
@@ -134,7 +137,8 @@ def summary_html(summary_md: Path) -> str:
         tag = "th" if not rows else "td"
         rows.append("<tr>" + "".join(f"<{tag}>{c}</{tag}>" for c in cells) + "</tr>")
     style = "border-collapse:collapse;background:#fff;margin:8px 0"
-    return f'<table style="{style}" border="1" cellpadding="6">{"".join(rows)}</table>'
+    note = "".join(f'<p class="help">{n}</p>' for n in notes)
+    return note + f'<table style="{style}" border="1" cellpadding="6">{"".join(rows)}</table>'
 
 
 def main() -> int:
