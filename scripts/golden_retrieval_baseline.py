@@ -30,6 +30,7 @@ import golden_answer_baseline as gab  # noqa: E402  (lake 흉내 클라이언트
 from golden_candidates import PRODUCT_MATCH  # noqa: E402
 
 from insure_copilot.config import settings  # noqa: E402
+from insure_copilot.retrieval.search import product_title_patterns  # noqa: E402
 
 SCORED = [f"G{i:02d}" for i in [*range(1, 12), *range(16, 22)]]  # D-004: Recall·MRR 17문항
 K = 5
@@ -68,13 +69,15 @@ def run(client, row: dict) -> dict:
     include_expired = bool(enrollment_periods(q, None)) or bool(
         as_of and len(row["as_of"].split(";")) > 1
     )
-    hits = search(client, q, k=DEPTH, include_expired=include_expired)
+    products = product_title_patterns(q) if settings.product_filter else None
+    hits = search(client, q, k=DEPTH, include_expired=include_expired, title_patterns=products)
     same = product_matcher(row)
     # 다른 상품 조각은 정답 키와 이름이 같아도 정답이 아니다 → 키에 상품 표시를 붙여 구분
     retrieved = [h.chunk_key if same(h.title) else f"[다른 상품]{h.chunk_key}" for h in hits]
     groups = gold_groups(row)
     top5_other = sum(1 for h in hits[:K] if not same(h.title))
     return {
+        "products": products,
         "id": row["id"],
         "question": row["question"],
         "recall": recall_at_k(retrieved, groups, k=K),
@@ -113,7 +116,8 @@ def main() -> int:
     mixed = sum(1 for r in out if r["other_top5"])
     lines = [
         f"> {gab.CONFIG_NOTE[args.embedding]}. 검색 1회(질문 그대로, 검색어 확장·조 확장 전), LLM 호출 0"
-        + (". 같은 조항 중복 제거 켬(DEDUPE_CLAUSES=1)" if settings.dedupe_clauses else ""),
+        + (". 같은 조항 중복 제거 켬(DEDUPE_CLAUSES=1)" if settings.dedupe_clauses else "")
+        + (". 상품 계열 필터 켬(PRODUCT_FILTER=1)" if settings.product_filter else ""),
         "",
         "| 지표 | 값 | 비고 |",
         "| --- | --- | --- |",
@@ -126,6 +130,15 @@ def main() -> int:
         "",
         f"채점 제외: {', '.join(skipped) or '없음'} (근거 칸 빔)",
         "",
+        *(
+            [
+                "상품 계열 판단(질문 → 약관 제목 패턴, 없음 = 필터 없이 전체 검색): "
+                + ", ".join(f"{r['id']} {'·'.join(r['products'] or ['없음'])}" for r in out),
+                "",
+            ]
+            if settings.product_filter
+            else []
+        ),
         "| id | Recall@5 | 역순위 | 잠정 | 다른 상품(상위5) | 상위 5개 | 정답 키 |",
         "| --- | --- | --- | --- | --- | --- | --- |",
     ]

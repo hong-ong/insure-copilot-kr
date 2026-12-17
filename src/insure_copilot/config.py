@@ -44,6 +44,9 @@ class Settings:
     top_k: int = int(os.getenv("TOP_K", "6"))
     # 실험 ②(2026-12-18): 같은 상품·같은 조항이 판마다 상위 k를 중복으로 채우지 않게 (기본 꺼짐, 골든셋 비교 후 결정)
     dedupe_clauses: bool = os.getenv("DEDUPE_CLAUSES", "0") == "1"
+    # 실험 ③(2026-12-18): 질문에 상품 계열(실손·암·종신·연금)이 보이면 그 계열 약관만 검색 (기본 꺼짐).
+    # 켜려면 match_chunks에 title_patterns 인자를 더한 마이그레이션 20261218000000이 먼저 적용돼 있어야 한다
+    product_filter: bool = os.getenv("PRODUCT_FILTER", "0") == "1"
     # 답변 검증 2층(LLM 주장 판정). off면 1층(숫자·인용 규칙)만 돈다. 질문당 LLM 호출 1회 추가
     claim_judge: bool = os.getenv("CLAIM_JUDGE", "on").lower() in ("1", "on", "true")
     # 지급 판단 거절 시 지급 요건·면책 사유 체크리스트를 조항 출처와 함께 붙일지 (거절 경로 LLM 호출 1회 추가)
