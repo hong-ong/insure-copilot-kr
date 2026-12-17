@@ -5,7 +5,7 @@
 
 D-004(2026-12-18 재홍 결정): 요약표 근거는 '요약표 또는 같은 내용 본문 조문 중 하나'를 찾으면 맞은 것으로 친다.
 이 화면에서 재홍이 고른 본문 조문이 그 '짝'이 되고, 검색 채점(golden_retrieval_baseline.py)이 이 CSV를 읽는다.
-후보 = 같은 판에서 앞부분이 아닌 조각 중 질문과 가장 비슷한 3개(bge-m3) + 그 문항에 이미 적힌 본문 근거.
+후보 = 같은 판의 본문 조각(앞부분·인용법령 제외) 중 질문과 비슷한 3개 + 요약표 조각과 비슷한 3개(저장된 bge-m3 벡터) + 그 문항에 이미 적힌 본문 근거.
 """
 
 from __future__ import annotations
@@ -78,7 +78,7 @@ function render(){
       <div class="meta">기대 답: ${esc(it.expected)}</div>
       <div class="cols"><div class="box sum"><h4>요약표 ${esc(it.summary_key)} (${esc(it.summary_heading)})</h4>${esc(it.summary_text) || "(이 판에 조각 없음)"}</div>
       <div>${it.cands.map(c => `<label class="cand"><input type="checkbox" data-n="${n}" value="${esc(c.key)}" ${keys.has(c.key) ? "checked" : ""}>
-        <span class="k">${esc(c.key)}</span> ${c.from_evidence ? '<span class="tag ev">이미 정답 근거</span>' : `<span class="tag">질문 유사도 ${c.sim.toFixed(3)}</span>`}
+        <span class="k">${esc(c.key)}</span> ${c.why.map(w => `<span class="tag ${w === "이미 정답 근거" ? "ev" : ""}">${w}</span>`).join("")}${c.sim ? `<span class="tag">유사도 ${c.sim.toFixed(3)}</span>` : ""}
         <div class="t">${esc(c.text)}</div></label>`).join("") || '<div class="meta">후보 없음</div>'}
       <label class="none"><input type="checkbox" class="nopair" data-n="${n}" ${s.none ? "checked" : ""}> 짝 없음 (요약표만 정답)</label>
       <input type="text" data-n="${n}" class="extra" placeholder="후보에 없는 조항 키 (여러 개면 ; 로 구분)" value="${esc(s.extra || "")}">
@@ -132,28 +132,53 @@ def chunk(con, file: str, key: str) -> tuple | None:
     ).fetchone()
 
 
-def candidates(con, file: str, question_vec: list[float], evidence: list[str]) -> list[dict]:
+def _nearest(con, file: str, vec: str, top: int) -> list[tuple]:
     """TODO(재홍): 무엇을 왜 하는가 한 문장"""
-    # 같은 판에서 앞부분이 아닌 조각 중 질문과 가장 비슷한 TOP개 (lake.vectors_bge_m3, 이미 계산된 벡터라 LLM·임베딩 추가 호출 없음)
-    rows = con.execute(
+    # 같은 판에서 앞부분·인용법령이 아닌 조각 중 주어진 벡터와 가장 비슷한 top개 (저장된 bge-m3 벡터)
+    # 인용법령 조각은 약관 본문이 아니라 짝 후보에서 뺀다 (1차 화면에서 후보 상위를 차지해 판정을 방해함)
+    return con.execute(
         """select chunk_key, text, sim from (
              select distinct on (c.chunk_key) c.chunk_key, c.text,
                     1 - (v.embedding <=> %s::vector) as sim
              from lake.chunks c join lake.vectors_bge_m3 v on v.text_hash = c.text_hash
              where c.file = %s and c.chunk_key not like '앞부분#%%'
+               and c.chunk_key not like '%%인용법령%%'
              order by c.chunk_key, v.embedding <=> %s::vector) t
            order by sim desc limit %s""",
-        [str(question_vec), file, str(question_vec), TOP],
+        [vec, file, vec, top],
     ).fetchall()
-    out = [{"key": k, "text": t, "sim": float(s), "from_evidence": False} for k, t, s in rows]
-    seen = {c["key"] for c in out}
-    for key in evidence:
+
+
+def candidates(
+    con, file: str, question_vec: list[float], summary_key: str, evidence: list[str]
+) -> list[dict]:
+    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    # 후보 = 질문과 비슷한 본문 TOP개 + 요약표 조각 자체와 비슷한 본문 TOP개 + 이미 적힌 본문 근거 (겹치면 한 번만)
+    out: list[dict] = []
+    seen: set[str] = set()
+
+    def add(key, text, sim, why):
         if key in seen:
-            next(c for c in out if c["key"] == key)["from_evidence"] = True
-            continue
+            next(c for c in out if c["key"] == key)["why"].append(why)
+            return
+        seen.add(key)
+        out.append({"key": key, "text": text, "sim": float(sim), "why": [why]})
+
+    for k, t, sim in _nearest(con, file, str(question_vec), TOP):
+        add(k, t, sim, "질문과 비슷")
+    svec = con.execute(
+        """select v.embedding::text from lake.chunks c
+           join lake.vectors_bge_m3 v on v.text_hash = c.text_hash
+           where c.file = %s and c.chunk_key = %s order by c.seq limit 1""",
+        [file, summary_key],
+    ).fetchone()
+    if svec:
+        for k, t, sim in _nearest(con, file, svec[0], TOP):
+            add(k, t, sim, "요약표와 비슷")
+    for key in evidence:
         found = chunk(con, file, key)
         if found:
-            out.append({"key": key, "text": found[1], "sim": 0.0, "from_evidence": True})
+            add(key, found[1], 0.0, "이미 정답 근거")
     return out
 
 
@@ -218,7 +243,7 @@ def main() -> int:
                     "summary_heading": heading or "",
                     "summary_text": text,
                     "note": f"다른 판에도 같은 키: {', '.join(others)}" if others else "",
-                    "cands": candidates(con, target, qvec, evidence),
+                    "cands": candidates(con, target, qvec, key, evidence),
                 }
             )
     page = PAGE.replace("__CSV__", CSV_NAME).replace(
