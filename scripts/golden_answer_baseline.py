@@ -342,6 +342,7 @@ def main() -> int:
     parser.add_argument(
         "--check", action="store_true", help="LLM 호출 없이 판·벡터 준비 상태만 본다"
     )
+    parser.add_argument("--allow-thin", action="store_true", help="벡터가 덜 찬 판이 있어도 잰다")
     parser.add_argument(
         "--pause", type=float, default=12.0, help="문항 사이 쉬는 초 (무료 티어 분당 한도)"
     )
@@ -353,14 +354,18 @@ def main() -> int:
     build_views(con)
     cov = coverage(con)
     for t, v, s, n, e in cov:
-        print(f"  {t} {v} [{s}] 조각 {n} · 벡터 {e}")
+        print(
+            f"  {t} {v} [{s}] 조각 {n} · 벡터 {e} ({e / n:.0%})" if n else f"  {t} {v} [{s}] 조각 0"
+        )
+    # 벡터가 95% 미만인 판이 있으면 검색 범위가 좁아 '서비스 실력'이 아니라 '빈 데이터'를 재게 된다
+    thin = [(t, v) for t, v, _, n, e in cov if n and e < 0.95 * n]
+    if thin:
+        print(f"경고: 벡터가 조각의 95% 미만인 판 {len(thin)}개 — 임베딩을 먼저 채우세요")
     if args.check:
         return 0
-    missing = [(t, v) for t, v, _, n, e in cov if n and e < n]
-    if missing:
-        print(
-            f"경고: 벡터가 빠진 판 {len(missing)}개 — 그 판의 빠진 조각은 검색에 안 나온다 (서비스와 같은 조건)"
-        )
+    if thin and not args.allow_thin:
+        print("멈춤: --allow-thin을 붙이면 이 상태 그대로 잰다 (결과에 '검색 범위 부족' 표시 필요)")
+        return 3
 
     rows = [r for r in csv.DictReader(GOLDEN.open(encoding="utf-8")) if r["id"] not in EXCLUDED]
     if args.only:
