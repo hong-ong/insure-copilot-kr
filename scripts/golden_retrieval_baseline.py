@@ -12,7 +12,7 @@ LLM을 부르지 않는다. 질문 벡터 1개 + lake 벡터 검색만 한다 (-
 - 정답 근거 = evidence_ids의 조각 키. 질문의 상품(product 칸)에 속한 조각만 정답으로 센다
   (다른 상품의 같은 조 번호 '주계약|제19조'가 정답으로 잘못 세지지 않게). 판(시행일)까지는 가리지 않는다.
 - 요약표(앞부분#N)는 "같은 내용 본문 조문 중 하나"도 정답으로 인정하기로 했지만, 짝(evidence_equiv)이
-  아직 재홍 확인 전이다 → 요약표가 든 문항은 요약표 키만으로 채점하고 '잠정'으로 표시한다.
+  재홍 판정(eval/golden/evidence_equiv_v0.csv) 전이면 요약표 키만으로 채점하고 '잠정'으로 표시한다. 판정이 있으면 짝을 정답 묶음에 더하고 확정으로 센다.
 """
 
 from __future__ import annotations
@@ -35,6 +35,35 @@ from insure_copilot.retrieval.search import product_title_patterns  # noqa: E402
 SCORED = [f"G{i:02d}" for i in [*range(1, 12), *range(16, 22)]]  # D-004: Recall·MRR 17문항
 K = 5
 DEPTH = 20  # 역순위는 20등까지 본다 (5등에서 자르지 않음)
+
+
+EQUIV_CSV = (
+    gab.GOLDEN.parent / "evidence_equiv_v0.csv"
+)  # 재홍 판정 (scripts/golden_equiv_html.py 화면에서 저장)
+
+
+def load_equiv(path=EQUIV_CSV) -> dict[str, dict]:
+    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    # {문항 id: {"pairs": "앞부분#7=키A;앞부분#7=키B", "judged": {"앞부분#7", ...}}}
+    out: dict[str, dict] = {}
+    if not path.exists():
+        return out
+    for r in csv.DictReader(path.open(encoding="utf-8-sig")):
+        e = out.setdefault(r["id"], {"pairs": [], "judged": set()})
+        e["judged"].add(r["summary_key"])
+        if r.get("no_pair") != "1":
+            e["pairs"] += [
+                f"{r['summary_key']}={k}" for k in r["equiv_keys"].split(";") if k.strip()
+            ]
+    return {i: {"pairs": ";".join(e["pairs"]), "judged": e["judged"]} for i, e in out.items()}
+
+
+def is_provisional(row: dict) -> bool:
+    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    # 요약표 근거 중 하나라도 짝 판정이 없으면 잠정 (짝 없음 판정도 판정이다 → 확정)
+    judged = row.get("_equiv_judged") or set()
+    keys = [k.strip() for k in gab.clean(row["evidence_ids"]).split(";") if k.strip()]
+    return any(k.startswith("앞부분#") and k not in judged for k in keys)
 
 
 def gold_groups(row: dict) -> list[set[str]]:
@@ -129,8 +158,7 @@ def run(client, row: dict) -> dict:
         "question": row["question"],
         "recall": recall_at_k(retrieved, groups, k=K),
         "rr": reciprocal_rank(retrieved, groups),
-        "provisional": any(k.startswith("앞부분#") for g in groups for k in g)
-        and not row.get("evidence_equiv"),
+        "provisional": is_provisional(row),
         "other_top5": top5_other,
         "include_expired": include_expired,
         "top5": [f"{h.title[:12]}·{h.version_label or ''}·{h.chunk_key[-30:]}" for h in hits[:K]],
@@ -157,6 +185,11 @@ def main() -> int:
 
         search_mod.embed_query = gab.bge_m3_query
     rows = {r["id"]: r for r in csv.DictReader(gab.GOLDEN.open(encoding="utf-8"))}
+    equiv = load_equiv()
+    for i, e in equiv.items():
+        if i in rows:
+            rows[i]["evidence_equiv"] = e["pairs"]
+            rows[i]["_equiv_judged"] = e["judged"]
     client = gab.LakeClient(con)
     global KEYWORD
     if args.hybrid:
@@ -180,6 +213,9 @@ def main() -> int:
         f"| Recall@5 (확정 문항만) | {sum(r['recall'] for r in firm) / len(firm):.3f} | 요약표 짝 확인 전 '잠정' {len(out) - len(firm)}문항 제외, {len(firm)}문항 |"
         if firm
         else "| Recall@5 (확정 문항만) | - | |",
+        f"| MRR (확정 문항만) | {mean_reciprocal_rank([r['rr'] for r in firm]):.3f} | {len(firm)}문항 |"
+        if firm
+        else "| MRR (확정 문항만) | - | |",
         f"| 상위 5개에 다른 상품 조각이 섞인 문항 | {mixed}/{len(out)} | 서비스 검색(match_chunks)에 상품 필터가 없어서 생김. 운영 데모는 실손 한 상품뿐이라 드러나지 않음 |",
         "",
         f"채점 제외: {', '.join(skipped) or '없음'} (근거 칸 빔)",
