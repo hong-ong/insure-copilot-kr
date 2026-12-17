@@ -1,4 +1,4 @@
-"""Ch09 검색 지표 시험 — 재홍이 retrieval_metrics.py를 직접 쓰기 전에는 건너뛴다."""
+"""Ch09 검색 지표 시험 — AI가 쓴 retrieval_metrics.py를 손 계산과 같은 예제로 검증한다 (2026-12-18 직접 작성 예외)."""
 
 import pytest
 
