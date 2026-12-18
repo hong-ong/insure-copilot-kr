@@ -1,4 +1,4 @@
-// 왼쪽 사이드바: 1행 기능(검색·파일 업로드·회의록) / 2행 최근 검색 / 하단 프로필 메뉴.
+// 왼쪽 사이드바: 1행 기능(검색·파일 업로드) / 2행 최근 검색 / 하단 프로필 메뉴.
 "use client";
 
 import Link from "next/link";
@@ -13,7 +13,6 @@ import {
   LogOut,
   MessageSquareWarning,
   MoreHorizontal,
-  NotebookPen,
   Pencil,
   Plus,
   Search,
@@ -37,7 +36,6 @@ interface Conv {
 const FEATURES = [
   { href: "/chat", label: "검색", icon: Search, match: (p: string) => p.startsWith("/chat") },
   { href: "/upload", label: "파일 업로드", icon: Upload, match: (p: string) => p.startsWith("/upload") || p.startsWith("/documents") },
-  { href: "/meetings", label: "회의록", icon: NotebookPen, match: (p: string) => p.startsWith("/meetings") },
 ];
 
 function groupLabel(iso: string) {

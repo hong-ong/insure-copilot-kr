@@ -140,7 +140,7 @@ export default function UploadPage() {
       <div className="mx-auto max-w-3xl px-4 py-6">
         <h1 className="text-xl font-bold">파일 업로드</h1>
         <p className="mt-1 text-sm text-muted">
-          약관 개정안·사내 문서를 올리면 파서가 자동으로 읽고, <b>한글 인식률 90% 이상이면 자동 승인</b>되어 검색에 반영됩니다.
+          약관 개정안·사내 문서를 올리면 파서가 자동으로 읽고, <b>한글 인식률 90% 이상이면 법무 검토 대기</b>로 올라가고, 법무팀이 승인하면 검색에 반영됩니다.
           PDF·HWP·HWPX·DOCX·TXT·MD, 10MB 이하.
         </p>
 

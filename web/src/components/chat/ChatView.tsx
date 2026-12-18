@@ -235,7 +235,7 @@ export function ChatView({ conversationId }: { conversationId?: string }) {
                 }
               }}
               disabled={outOfQuota}
-              placeholder={outOfQuota ? "오늘 데모 질문을 모두 썼어요" : "약관·규정·회의록·실적 지표를 물어보세요"}
+              placeholder={outOfQuota ? "오늘 데모 질문을 모두 썼어요" : "약관·규정·실적 지표를 물어보세요"}
               className="max-h-40 min-h-[40px] flex-1 resize-none bg-transparent px-2 py-2 text-[15px] outline-none"
             />
             <button
