@@ -194,7 +194,7 @@ def upload_document(
     """업로드 파일의 크기·종류·적용일·새 판 권한을 검사한 뒤 문서 행과 원본을 저장하고, 파싱은 백그라운드로 돌려 바로 응답한다."""
     data = file.file.read()
     if len(data) > settings.max_upload_bytes:
-        raise HTTPException(413, "파일은 10MB 이하만 올릴 수 있어요.")
+        raise HTTPException(413, "파일은 5MB 이하만 올릴 수 있어요.")
     if doc_type not in DOC_TYPES:
         raise HTTPException(400, "문서 종류가 올바르지 않습니다.")
     if effective_from:

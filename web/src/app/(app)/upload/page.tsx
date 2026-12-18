@@ -6,11 +6,13 @@ import { useEffect, useState } from "react";
 import { FileDiff, FileUp, Loader2, Lock } from "lucide-react";
 import { useApp } from "@/components/app/AppContext";
 import { ParseReport, type ParseJob } from "@/components/ParseReport";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { supabaseBrowser } from "@/lib/supabase/client";
 import { DOC_TYPE_LABEL, TEAM_LABEL } from "@/lib/types";
 
-const MAX = 10 * 1024 * 1024;
+const MAX = 5 * 1024 * 1024;
+// 서버(Vercel 함수)가 받는 요청 크기는 약 4.5MB까지라, 그 사이 파일은 서버에 닿기 전에 막힐 수 있다.
+const SERVER_SAFE = 4.4 * 1024 * 1024;
 
 interface DocRow {
   id: string;
@@ -95,7 +97,7 @@ export default function UploadPage() {
     e.preventDefault();
     if (!file) return;
     if (file.size > MAX) {
-      setError("파일은 10MB 이하만 올릴 수 있어요. (파싱·OCR 비용 때문에 제한합니다)");
+      setError("파일은 5MB 이하만 올릴 수 있어요. (파싱·OCR 비용 때문에 제한합니다)");
       return;
     }
     setBusy(true);
@@ -116,7 +118,13 @@ export default function UploadPage() {
       setTitle("");
       setTick((x) => x + 1);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "업로드 실패");
+      // 4.5MB 안팎 파일은 서버 앞단에서 413으로 끊기거나 연결 오류처럼 보이므로 이유를 알려 준다
+      const status = err instanceof ApiError ? err.status : -1;
+      if (file.size > SERVER_SAFE && (status === 0 || status === 413)) {
+        setError("파일이 커서 서버가 받지 못했어요. 4.4MB 이하로 줄이거나(PDF 압축·쪽 나누기) 다시 올려 주세요.");
+      } else {
+        setError(err instanceof Error ? err.message : "업로드 실패");
+      }
     } finally {
       setBusy(false);
     }
@@ -141,7 +149,7 @@ export default function UploadPage() {
         <h1 className="text-xl font-bold">파일 업로드</h1>
         <p className="mt-1 text-sm text-muted">
           약관 개정안·사내 문서를 올리면 파서가 자동으로 읽고, <b>한글 인식률 90% 이상이면 법무 검토 대기</b>로 올라가고, 법무팀이 승인하면 검색에 반영됩니다.
-          PDF·HWP·HWPX·DOCX·TXT·MD, 10MB 이하.
+          PDF·HWP·HWPX·DOCX·TXT·MD, 5MB 이하.
         </p>
 
         {profile?.is_demo ? (
@@ -192,7 +200,7 @@ export default function UploadPage() {
                     const f = e.target.files?.[0] || null;
                     setFile(f);
                     if (f && !title) setTitle(f.name.replace(/\.[^.]+$/, ""));
-                    setError(f && f.size > MAX ? "파일은 10MB 이하만 올릴 수 있어요." : null);
+                    setError(f && f.size > MAX ? "파일은 5MB 이하만 올릴 수 있어요." : null);
                   }}
                 />
               </label>

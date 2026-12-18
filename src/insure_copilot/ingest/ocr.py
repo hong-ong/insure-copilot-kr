@@ -1,6 +1,6 @@
 """글자를 제대로 못 뽑은 PDF를 페이지 이미지로 바꿔 Gemini 비전으로 다시 읽는다 (OCR).
 
-OCR은 페이지마다 LLM을 부르므로 비싸다 → 파일 10MB 제한 + 최대 페이지 수(OCR_MAX_PAGES)로 막는다.
+OCR은 페이지마다 LLM을 부르므로 비싸다 → 파일 5MB 제한 + 최대 페이지 수(OCR_MAX_PAGES)로 막는다.
 """
 
 from __future__ import annotations

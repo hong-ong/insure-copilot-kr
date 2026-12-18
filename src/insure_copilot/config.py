@@ -36,7 +36,7 @@ class Settings:
     supabase_service_key: str = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
 
     # 서비스 정책
-    max_upload_bytes: int = 10 * 1024 * 1024
+    max_upload_bytes: int = 5 * 1024 * 1024
     approve_threshold: float = float(os.getenv("PARSE_APPROVE_THRESHOLD", "0.90"))
     hold_threshold: float = float(os.getenv("PARSE_HOLD_THRESHOLD", "0.70"))
     ocr_max_pages: int = int(os.getenv("OCR_MAX_PAGES", "30"))
