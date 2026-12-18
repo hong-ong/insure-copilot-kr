@@ -54,12 +54,12 @@ main{max-width:1200px;margin:0 auto;padding:14px}
 input[type=text],textarea{width:100%;box-sizing:border-box;font:inherit;border:1px solid #c9cfdb;border-radius:8px;padding:6px;margin-top:6px}
 </style></head><body>
 <header><h1>요약표 짝 판정</h1><span class="s" id="count"></span>
-<button id="save">CSV에 저장</button><button class="g" id="dl">CSV 내려받기</button><span class="s" id="msg"></span></header>
+<button id="dl">CSV 내려받기</button><button class="g" id="save">폴더에 바로 저장(실험)</button><span class="s" id="msg"></span></header>
 <main>
 <div class="help"><b>무엇을 정하나요?</b> 왼쪽 요약표(약관 앞부분의 보장 요약)와 <b>같은 내용을 담은 본문 조문</b>을 오른쪽에서 고르면 돼요.
 고른 조문은 "요약표 대신 찾아도 정답"으로 쳐요(D-004 결정). 여러 개 골라도 되고, 맞는 게 없으면 <b>짝 없음</b>을 눌러요(그럼 요약표만 정답).
-후보에 없는 조문을 알면 아래 칸에 조항 키를 적어요. 체크할 때마다 이 브라우저에 자동 저장되고, 끝나면 <b>CSV에 저장</b>으로
-<code>eval/golden/__CSV__</code> 에 저장해 주세요. 이 판정이 끝나면 잠정 문항이 확정 문항이 돼요.</div>
+후보에 없는 조문을 알면 아래 칸에 조항 키를 적어요. 체크할 때마다 이 브라우저에 자동 저장되고, 끝나면 <b>CSV 내려받기</b>를 눌러 주세요(다운로드 폴더에 저장돼요).
+Claude가 <code>eval/golden/__CSV__</code> 로 옮겨요. 이 판정이 끝나면 잠정 문항이 확정 문항이 돼요.</div>
 <div id="list"></div></main>
 <script>
 const DATA = __DATA__;
@@ -104,15 +104,16 @@ function csv(){
     return [it.id, it.summary_key, keys.join(";"), s.none ? "1" : "0", s.note || ""]; })];
   return rows.map(r => r.map(q).join(",")).join("\\r\\n") + "\\r\\n";
 }
-function flash(t){ const m = document.getElementById("msg"); m.textContent = t; setTimeout(() => m.textContent = "", 3000); }
+function flash(t, stay){ const m = document.getElementById("msg"); m.textContent = t; if (!stay) setTimeout(() => m.textContent = "", 6000); }
 document.getElementById("save").onclick = async () => {
   if (!window.showSaveFilePicker) { document.getElementById("dl").click(); return; }
   try { const h = await showSaveFilePicker({suggestedName: "__CSV__", types:[{description:"CSV", accept:{"text/csv":[".csv"]}}]});
-    const w = await h.createWritable(); await w.write(csv()); await w.close(); flash("저장했어요 (eval/golden 폴더인지 확인)"); }
-  catch(e){ if (e.name !== "AbortError") flash("저장 실패: " + e.message); }
+    const w = await h.createWritable(); await w.write(csv()); await w.close(); flash("저장했어요. 탐색기에서 파일 수정 시각이 바뀌었는지 확인해 주세요", true); }
+  catch(e){ if (e.name !== "AbortError") { flash("저장 실패: " + e.message + " → CSV 내려받기를 눌러 주세요", true); alert("폴더 저장에 실패했어요: " + e.message + "\\nCSV 내려받기 버튼으로 다시 저장해 주세요."); } }
 };
 document.getElementById("dl").onclick = () => { const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([csv()], {type:"text/csv"})); a.download = "__CSV__"; a.click(); };
+  a.href = URL.createObjectURL(new Blob(["\\ufeff" + csv()], {type:"text/csv"})); a.download = "__CSV__"; a.click();
+  flash("다운로드 폴더에 __CSV__ 로 받았어요. Claude에게 '내려받았어'라고 알려 주세요", true); };
 render();
 </script></body></html>
 """
