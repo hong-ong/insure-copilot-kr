@@ -51,7 +51,8 @@ def test_search_off_by_default_fetches_k(monkeypatch):
 
     monkeypatch.setattr(S, "settings", dataclasses.replace(S.settings, dedupe_clauses=False))
     S.search(_C(), "q", k=5)
-    assert calls["match_count"] == 5
+    # 회의록 제외(2026-12-18)로 더 받아 온 뒤 거르고 k개로 자른다. 회의록이 없으면 결과는 예전과 같다
+    assert calls["match_count"] == 5 * S.EXCLUDE_OVERFETCH
     monkeypatch.setattr(S, "settings", dataclasses.replace(S.settings, dedupe_clauses=True))
     S.search(_C(), "q", k=5)
-    assert calls["match_count"] == 5 * S.DEDUPE_OVERFETCH
+    assert calls["match_count"] == 5 * S.DEDUPE_OVERFETCH * S.EXCLUDE_OVERFETCH
