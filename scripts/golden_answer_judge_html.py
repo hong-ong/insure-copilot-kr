@@ -47,7 +47,7 @@ textarea{width:100%;min-height:44px;font:inherit;border:1px solid #c9cfdb;border
 .refused{background:#fdecea;color:#b3261e}
 </style></head><body>
 <header><h1>답변 정답률 판정 (골든셋 v0)</h1><span class="s" id="count"></span>
-<button id="save">CSV에 저장</button><button class="g" id="dl">CSV 내려받기</button><span class="s" id="msg"></span></header>
+<button id="dl">CSV 내려받기</button><button class="g" id="save">폴더에 바로 저장(실험)</button><span class="s" id="msg"></span></header>
 <main>
 <div class="help"><b>판정 기준</b> · <b>맞음</b>: 기대 답의 핵심 숫자·조건이 모두 맞다 · <b>부분</b>: 핵심은 맞지만 빠지거나 덜 정확한 조건이 있다 ·
 <b>틀림</b>: 핵심 숫자·조건이 틀렸거나 다른 판·다른 상품으로 답했다 · <b>판정 불가</b>: 기대 답이 "약관에서 확인 필요"라 이 화면만으로 못 정한다(약관 확인 뒤 메모).
@@ -93,15 +93,16 @@ function csv(){
   const rows = [["id","refused","verdict","note"], ...DATA.map(r => [r.id, r.refused ? "1" : "0", st[r.id]?.v || "", st[r.id]?.n || ""])];
   return rows.map(r => r.map(q).join(",")).join("\\r\\n") + "\\r\\n";
 }
-function flash(t){ const m = document.getElementById("msg"); m.textContent = t; setTimeout(() => m.textContent = "", 3000); }
+function flash(t, stay){ const m = document.getElementById("msg"); m.textContent = t; if (!stay) setTimeout(() => m.textContent = "", 6000); }
 document.getElementById("save").onclick = async () => {
   if (!window.showSaveFilePicker) { document.getElementById("dl").click(); return; }
   try { const h = await showSaveFilePicker({suggestedName: "__CSV__", types:[{description:"CSV", accept:{"text/csv":[".csv"]}}]});
-    const w = await h.createWritable(); await w.write(csv()); await w.close(); flash("저장했어요 (eval/golden 폴더에 저장했는지 확인)"); }
-  catch(e){ if (e.name !== "AbortError") flash("저장 실패: " + e.message); }
+    const w = await h.createWritable(); await w.write(csv()); await w.close(); flash("저장했어요. 탐색기에서 파일 수정 시각이 바뀌었는지 확인해 주세요", true); }
+  catch(e){ if (e.name !== "AbortError") { flash("저장 실패: " + e.message + " → CSV 내려받기를 눌러 주세요", true); alert("폴더 저장에 실패했어요: " + e.message + "\\nCSV 내려받기 버튼으로 다시 저장해 주세요."); } }
 };
 document.getElementById("dl").onclick = () => { const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([csv()], {type:"text/csv"})); a.download = "__CSV__"; a.click(); };
+  a.href = URL.createObjectURL(new Blob(["\\ufeff" + csv()], {type:"text/csv"})); a.download = "__CSV__"; a.click();
+  flash("다운로드 폴더에 __CSV__ 로 받았어요. Claude에게 '내려받았어'라고 알려 주세요", true); };
 render();
 </script></body></html>
 """
