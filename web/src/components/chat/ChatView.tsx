@@ -45,7 +45,6 @@ const EXAMPLES: Record<Role, Example[]> = {
   ],
 };
 
-
 interface DbMessage {
   id: string;
   role: "user" | "assistant";
