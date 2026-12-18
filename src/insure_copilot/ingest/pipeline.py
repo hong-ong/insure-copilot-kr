@@ -46,7 +46,7 @@ class ParseOutcome:
 def parse_file(file_name: str, data: bytes) -> ParseOutcome:
     """파일에서 글자를 뽑고 한글 인식률로 승인·보류·반려를 판정한다 (깨진 문서가 검색에 섞이지 않게)."""
     if len(data) > settings.max_upload_bytes:
-        return ParseOutcome("unknown", 0.0, "rejected", [], issues=["파일이 10MB를 넘습니다."])
+        return ParseOutcome("unknown", 0.0, "rejected", [], issues=["파일이 5MB를 넘습니다."])
     try:
         extracted = formats.extract(file_name, data)
     except formats.UnsupportedFormat as e:
