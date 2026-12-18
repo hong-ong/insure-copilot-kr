@@ -12,9 +12,14 @@ from insure_copilot.llm.gateway import embed_query
 
 # 사용자 화면에 출처(출처 칩·인용 번호·참고 조문)로 보여 줄 수 있는 문서 종류.
 # 2026-12-07 재홍 결정: 표시 출처는 공개 원문만 (약관, 법령, 분쟁조정 사례).
-# 영업 가이드·FAQ·준법 체크리스트 같은 사내 문서(internal)와 회의록(meeting)은
-# 답을 만들 때 '참고'만 하고, 출처로는 절대 보여 주지 않는다.
+# 영업 가이드·FAQ·준법 체크리스트 같은 사내 문서(internal)는
+# 답을 만들 때 '참고'만 하고, 출처로는 절대 보여 주지 않는다. 회의록은 아래 EXCLUDED_DOC_TYPES로 아예 뺀다.
 DISPLAY_SOURCE_TYPES = ("terms", "law", "case")
+
+# 답변 근거(출처·참고)로 아예 쓰지 않는 문서 종류.
+# 2026-12-18 재홍 결정: 회의록 기능 제거에 맞춰 회의록은 답변 참고에서도 뺀다.
+# 데이터(meetings 테이블·문서·청크)는 지우지 않고 검색 결과에서만 거른다.
+EXCLUDED_DOC_TYPES = ("meeting",)
 
 
 @dataclass
@@ -87,6 +92,8 @@ def search(
     want = k or settings.top_k
     # 중복 제거를 켜면 넉넉히 받아 온 뒤 같은 조항(상품·조항 키)의 다른 판을 빼고 want개로 자른다
     fetch = want * DEDUPE_OVERFETCH if settings.dedupe_clauses else want
+    # 제외 문서(회의록)를 거른 뒤에도 want개가 남도록 더 받아 온다 (거른 뒤 순위는 그대로)
+    fetch *= EXCLUDE_OVERFETCH
     rows = (
         client.rpc(
             "match_chunks",
@@ -103,12 +110,14 @@ def search(
         or []
     )
     hits = [Hit(**{k_: r.get(k_) for k_ in Hit.__dataclass_fields__}) for r in rows]
+    hits = [h for h in hits if h.doc_type not in EXCLUDED_DOC_TYPES]
     if settings.dedupe_clauses:
-        hits = dedupe_clauses(hits)[:want]
-    return hits
+        hits = dedupe_clauses(hits)
+    return hits[:want]
 
 
 DEDUPE_OVERFETCH = 4
+EXCLUDE_OVERFETCH = 2
 
 
 def dedupe_clauses(hits: list[Hit]) -> list[Hit]:
