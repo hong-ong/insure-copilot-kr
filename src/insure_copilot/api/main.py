@@ -6,6 +6,7 @@ AI 처리·쓰기·권한 판단이 필요한 일만 여기로 온다.
 
 from __future__ import annotations
 
+import logging
 import re
 from collections import defaultdict
 from datetime import UTC, date, datetime, timedelta
@@ -34,6 +35,8 @@ from insure_copilot.ingest import pipeline
 from insure_copilot.ingest.masking import mask
 from insure_copilot.meetings import summarize as meeting_ai
 from insure_copilot.store import db
+
+log = logging.getLogger(__name__)
 
 app = FastAPI(title="가온생명 AX 어시스턴트 API", version="0.1.0")
 app.add_middleware(
@@ -436,6 +439,30 @@ class InquiryCreate(BaseModel):
     message_id: str
 
 
+def notify_legal_team(asker_id: str) -> int:
+    """TODO(재홍): 무엇을 왜 하는가 한 문장"""
+    # ver1은 담당자 지정 없이 법무팀 전원에게 알린다. 담당자 지정 화면은 ver2 (SCRUM-6).
+    # 데모 계정은 뺀다: 체험할 때마다 생기는 익명 계정이라 알림을 받을 실제 팀원이 아니다.
+    sb = db.service()
+    members = (
+        sb.table("profiles").select("id").eq("role", "legal").eq("is_demo", False).execute().data
+        or []
+    )
+    ids = [m["id"] for m in members if m["id"] != asker_id]
+    if ids:
+        sb.table("notifications").insert(
+            [
+                {
+                    "user_id": uid,
+                    "body": "새 판단 문의가 들어왔어요. 판단 문의함에서 확인해 주세요.",
+                    "link": "/legal/inquiries",
+                }
+                for uid in ids
+            ]
+        ).execute()
+    return len(ids)
+
+
 @app.post("/inquiries")
 def create_inquiry(body: InquiryCreate, ctx: UserContext = Depends(current_user)) -> dict:
     """내가 받은 AI 답변과 그 직전 질문을 묶어 법무팀 문의로 등록해, AI가 판단할 수 없는 건을 사람에게 넘긴다."""
@@ -466,6 +493,11 @@ def create_inquiry(body: InquiryCreate, ctx: UserContext = Depends(current_user)
         .execute()
         .data[0]
     )
+    try:
+        notify_legal_team(ctx.user_id)
+    except Exception:
+        # 문의는 이미 저장돼 문의함에 보인다. 오류로 돌려주면 다시 눌러 같은 문의가 중복 등록된다.
+        log.exception("법무팀 알림 실패: inquiry=%s", row["id"])
     return {"inquiry": row}
 
 
@@ -481,7 +513,8 @@ def answer_inquiry(
 ) -> dict:
     """법무팀 답변을 개인정보 마스킹 후 저장하고 문의한 사용자에게 알림을 보낸다."""
     sb = db.service()
-    row = (
+    # 전원이 같은 문의를 받으므로 '답변 대기'일 때만 저장한다 → 먼저 등록된 동료 답변을 덮어쓰지 않는다
+    rows = (
         sb.table("legal_inquiries")
         .update(
             {
@@ -492,9 +525,13 @@ def answer_inquiry(
             }
         )
         .eq("id", inquiry_id)
+        .eq("status", "open")
         .execute()
-        .data[0]
+        .data
     )
+    if not rows:
+        raise HTTPException(409, "이미 답변이 등록된 문의예요. 목록을 새로 불러왔어요.")
+    row = rows[0]
     sb.table("notifications").insert(
         {
             "user_id": row["user_id"],

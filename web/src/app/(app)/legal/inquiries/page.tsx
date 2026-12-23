@@ -1,11 +1,11 @@
-// 법무팀 판단 문의함: 판단 요구로 거절된 질문이 '법무팀에 문의'로 들어온다 → 답변 등록 → 질문자에게 알림.
+// 법무팀 판단 문의함: 판단 요구로 거절된 질문이 '법무팀에 문의'로 들어온다 → 법무팀 전원에게 알림 → 답변 등록 → 질문자에게 알림.
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { Guard, PageHeader } from "@/components/Guard";
 import { useApp } from "@/components/app/AppContext";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { supabaseBrowser } from "@/lib/supabase/client";
 
 interface Inquiry {
@@ -25,7 +25,7 @@ export default function LegalInquiries() {
   const [busy, setBusy] = useState<string | null>(null);
   const [tab, setTab] = useState<"open" | "answered">("open");
 
-  useEffect(() => {
+  const load = useCallback(() => {
     supabase
       .from("legal_inquiries")
       .select("*")
@@ -34,12 +34,15 @@ export default function LegalInquiries() {
       .then(({ data }) => setRows((data as Inquiry[]) || []));
   }, [supabase]);
 
+  useEffect(load, [load]);
+
   async function answer(id: string) {
     setBusy(id);
     try {
       const r = await api<{ inquiry: Inquiry }>(`/inquiries/${id}/answer`, { method: "POST", json: { answer: drafts[id] } });
       setRows((list) => list?.map((x) => (x.id === id ? r.inquiry : x)) || null);
     } catch (e) {
+      if (e instanceof ApiError && e.status === 409) load(); // 동료가 먼저 답변한 문의 → 등록된 답변을 보여 준다
       alert(e instanceof Error ? e.message : "실패");
     } finally {
       setBusy(null);
@@ -54,7 +57,7 @@ export default function LegalInquiries() {
         <div className="mx-auto max-w-3xl px-4 py-6">
           <PageHeader
             title="판단 문의함"
-            desc="AI가 '판단은 할 수 없다'며 거절한 질문 중, 질문자가 법무팀 확인을 요청한 건이에요. 답변하면 질문자에게 알림이 갑니다."
+            desc="AI가 '판단은 할 수 없다'며 거절한 질문 중, 질문자가 법무팀 확인을 요청한 건이에요. 법무팀 모두에게 알림이 가고, 먼저 등록한 답변이 질문자에게 전달됩니다."
             demoReadOnly={profile?.is_demo}
           />
           <div className="mt-4 flex gap-1 rounded-lg bg-surface p-1 text-sm">
