@@ -32,6 +32,15 @@ function LoginInner() {
       .catch(() => setProviders({ google: false, kakao: false }));
   }, []);
 
+  // 간편로그인 창에서 뒤로 오면 브라우저가 떠나기 직전 화면(로딩 중)을 그대로 되살린다(bfcache) → 버튼을 다시 누를 수 있게 푼다
+  useEffect(() => {
+    function onPageShow(e: PageTransitionEvent) {
+      if (e.persisted) setBusy(null);
+    }
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, []);
+
   async function oauth(provider: OAuthProvider) {
     if (providers && !providers[provider]) {
       setError("지금은 이메일 로그인 또는 데모 체험을 이용해 주세요.");
